@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -28,9 +29,11 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -51,6 +54,15 @@ public class MainActivity extends Activity {
     private PlaylistUpdater playlistUpdater;
     private ScheduledExecutorService periodicChecker;
     private Handler uiHandler;
+    private TextView clockView;
+
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            if (clockView == null) return;
+            clockView.setText(formatClock());
+            uiHandler.postDelayed(this, 30000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,7 +79,7 @@ public class MainActivity extends Activity {
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        setTitle("NDV TV — đang cập nhật kênh…");
+                        setTitle("MyLy TV — đang cập nhật kênh…");
                     }
                 });
             }
@@ -82,7 +94,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this,
                             "Đã cập nhật " + channelCount + " kênh",
                             Toast.LENGTH_SHORT).show();
-                        setTitle("NDV TV");
+                        setTitle("MyLy TV");
                     }
                 });
             }
@@ -95,7 +107,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this,
                             "Lỗi cập nhật: " + error + "\nDùng danh sách đã lưu",
                             Toast.LENGTH_LONG).show();
-                        setTitle("NDV TV");
+                        setTitle("MyLy TV");
                     }
                 });
             }
@@ -124,6 +136,37 @@ public class MainActivity extends Activity {
         rootV.setOrientation(LinearLayout.VERTICAL);
         rootV.setBackgroundColor(0xFF0E0E0E);
 
+        // --- Header: logo + tên app (trái), giờ + ngày âm (phải) ---
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dip(20), dip(14), dip(20), dip(14));
+        header.setBackgroundColor(0xFF161616);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_myly_logo);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dip(34), dip(34));
+        logoLp.rightMargin = dip(12);
+        header.addView(logo, logoLp);
+
+        TextView appName = new TextView(this);
+        appName.setText("MyLy TV");
+        appName.setTextColor(Color.WHITE);
+        appName.setTextSize(22);
+        appName.setTypeface(null, Typeface.BOLD);
+        header.addView(appName);
+
+        clockView = new TextView(this);
+        clockView.setTextColor(0xFFB0B0B0);
+        clockView.setTextSize(15);
+        clockView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        clockView.setText(formatClock());
+        header.addView(clockView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        rootV.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         // --- Tab bar ---
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -136,7 +179,7 @@ public class MainActivity extends Activity {
         buildTabs();
 
         // --- Channel list ---
-        ListView list = new ListView(this);
+        final ListView list = new ListView(this);
         list.setBackgroundColor(0xFF0E0E0E);
         list.setCacheColorHint(0xFF0E0E0E);
         list.setDivider(new android.graphics.drawable.ColorDrawable(0xFF1C1C1C));
@@ -168,8 +211,30 @@ public class MainActivity extends Activity {
 
         setContentView(rootV);
         refilter();
-        // Start focus on the tab bar so the remote's Left/Right switch categories immediately.
-        if (tabsRow.getChildCount() > 0) tabsRow.getChildAt(0).requestFocus();
+        // Focus thẳng vào item đầu của danh sách; thanh nhóm không nhận focus mặc định.
+        list.post(new Runnable() {
+            @Override public void run() {
+                list.setSelection(0);
+                list.requestFocus();
+            }
+        });
+        uiHandler.post(clockTick);
+    }
+
+    private String formatClock() {
+        Calendar cal = Calendar.getInstance();
+        int day = cal.get(Calendar.DAY_OF_MONTH);
+        int month = cal.get(Calendar.MONTH) + 1;
+        int year = cal.get(Calendar.YEAR);
+        String solar = String.format(Locale.US, "%02d:%02d · %02d/%02d/%d",
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), day, month, year);
+        int[] lunar = LunarDate.convertSolar2Lunar(day, month, year, 7);
+        String lunarText = lunar[0] + "/" + lunar[1] + (lunar[3] == 1 ? "N" : "");
+        return solar + " (" + lunarText + " ÂL)";
+    }
+
+    private int dip(int dp) {
+        return (int) (getResources().getDisplayMetrics().density * dp + 0.5f);
     }
 
     @Override
@@ -244,6 +309,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        uiHandler.removeCallbacks(clockTick);
         if (probePool != null) probePool.shutdownNow();
         if (periodicChecker != null) periodicChecker.shutdown();
         if (playlistUpdater != null) playlistUpdater.shutdown();
@@ -387,10 +453,9 @@ public class MainActivity extends Activity {
         for (Channel c : all) {
             if (status.get(c.url) == ChannelStatus.UNKNOWN) todo.add(c);
         }
-        if (todo.isEmpty()) { setTitle("NDV TV"); return; }
+        if (todo.isEmpty()) return;
 
         final AtomicInteger remaining = new AtomicInteger(todo.size());
-        setTitle("NDV TV  —  checking " + remaining.get() + "…");
         // Only 2 threads: gentle on a weak link and on 512 MB of RAM.
         probePool = Executors.newFixedThreadPool(2);
         for (final Channel c : todo) {
@@ -398,11 +463,10 @@ public class MainActivity extends Activity {
                 @Override public void run() {
                     final int st = Reachability.check(c.url);   // OK / BAD / UNKNOWN
                     if (st != ChannelStatus.UNKNOWN) status.set(c.url, st);
-                    final int left = remaining.decrementAndGet();
+                    remaining.decrementAndGet();
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             if (st == ChannelStatus.BAD) refilter();   // drop only the truly dead
-                            setTitle(left > 0 ? "NDV TV  —  checking " + left + "…" : "NDV TV");
                         }
                     });
                 }

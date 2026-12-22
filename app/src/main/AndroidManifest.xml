@@ -10,7 +10,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="NDV TV"
+        android:label="MyLy TV"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:usesCleartextTraffic="true"

@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        setTitle("MyLy TV — đang cập nhật kênh…");
+                        // Cập nhật chạy nền lặng lẽ, không đổi title bar.
                     }
                 });
             }

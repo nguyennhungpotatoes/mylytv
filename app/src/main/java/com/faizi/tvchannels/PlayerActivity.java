@@ -20,10 +20,15 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+
+import java.util.HashMap;
+import java.util.Map;
 
 @OptIn(markerClass = UnstableApi.class)
 public class PlayerActivity extends Activity {
@@ -75,11 +80,18 @@ public class PlayerActivity extends Activity {
                 Gravity.CENTER));
         setContentView(root);
 
+        Map<String, String> channelHeaders = url != null
+                ? M3uParser.getRequestHeaders(url) : new HashMap<String, String>();
+        String channelUserAgent = channelHeaders.remove("User-Agent");
+
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(BROWSER_UA)
+                .setUserAgent(channelUserAgent != null ? channelUserAgent : BROWSER_UA)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(20000)
-                .setReadTimeoutMs(20000);
+                .setConnectTimeoutMs(8000)
+                .setReadTimeoutMs(10000);
+        if (!channelHeaders.isEmpty()) {
+            http.setDefaultRequestProperties(channelHeaders);
+        }
 
         trackSelector = new DefaultTrackSelector(this);
         Quality.apply(trackSelector, Quality.get(this));
@@ -93,14 +105,23 @@ public class PlayerActivity extends Activity {
                         6_000)   // buffer required after a rebuffer
                 .build();
 
-        player = new ExoPlayer.Builder(this)
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this);
+        renderersFactory.setEnableDecoderFallback(true);
+
+        player = new ExoPlayer.Builder(this, renderersFactory)
                 .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 .build();
         player.setVideoSurfaceView(surface);
 
         // Retry transient segment/load errors several times before surfacing a fatal error.
+        // These flags tolerate non-IDR keyframes and detect access units, which older
+        // TVs need for some trans coded HLS streams.
         HlsMediaSource source = new HlsMediaSource.Factory(http)
+                .setExtractorFactory(new DefaultHlsExtractorFactory(
+                        DefaultHlsExtractorFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                                | DefaultHlsExtractorFactory.FLAG_DETECT_ACCESS_UNITS,
+                        false))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6))
                 .createMediaSource(MediaItem.fromUri(url));
 

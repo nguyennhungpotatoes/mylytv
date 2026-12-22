@@ -7,9 +7,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.os.Handler;
 import android.util.StateSet;
 import android.os.Environment;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -18,6 +20,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -30,6 +33,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
@@ -43,15 +48,77 @@ public class MainActivity extends Activity {
     private LinearLayout tabsRow;
     private String current = "All";
     private ExecutorService probePool;
+    private PlaylistUpdater playlistUpdater;
+    private ScheduledExecutorService periodicChecker;
+    private Handler uiHandler;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TlsSetup.install(this);
         status = new ChannelStatus(this);
+        uiHandler = new Handler();
+        playlistUpdater = new PlaylistUpdater(this);
+
+        // Setup update listener
+        playlistUpdater.setUpdateListener(new PlaylistUpdater.UpdateListener() {
+            @Override
+            public void onUpdateStart() {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        setTitle("NDV TV — đang cập nhật kênh…");
+                    }
+                });
+            }
+
+            @Override
+            public void onUpdateSuccess(final int channelCount, final String timestamp) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        // Reload danh sách kênh mới
+                        reloadChannelsFromCache();
+                        Toast.makeText(MainActivity.this,
+                            "Đã cập nhật " + channelCount + " kênh",
+                            Toast.LENGTH_SHORT).show();
+                        setTitle("NDV TV");
+                    }
+                });
+            }
+
+            @Override
+            public void onUpdateFail(final String error) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(MainActivity.this,
+                            "Lỗi cập nhật: " + error + "\nDùng danh sách đã lưu",
+                            Toast.LENGTH_LONG).show();
+                        setTitle("NDV TV");
+                    }
+                });
+            }
+        });
 
         loadChannels();
         buildCategories();
+
+        // Khởi động cập nhật nền nếu cần (không chặn UI)
+        if (playlistUpdater.shouldUpdate()) {
+            playlistUpdater.startUpdate(false);
+        }
+
+        // Lịch kiểm tra định kỳ mỗi 6 giờ
+        periodicChecker = Executors.newSingleThreadScheduledExecutor();
+        periodicChecker.scheduleAtFixedRate(new Runnable() {
+            @Override
+            public void run() {
+                if (playlistUpdater.shouldUpdate()) {
+                    playlistUpdater.startUpdate(false);
+                }
+            }
+        }, 6, 6, TimeUnit.HOURS);
 
         LinearLayout rootV = new LinearLayout(this);
         rootV.setOrientation(LinearLayout.VERTICAL);
@@ -106,6 +173,49 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // Menu: cập nhật kênh hoặc chuyển chế độ
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            showUpdateMenu();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private void showUpdateMenu() {
+        final String[] options = {
+            "Cập nhật kênh ngay",
+            "Chuyển: " + (playlistUpdater.getCurrentMode().equals("android44") ? "Chỉ HTTP" : "Tự động"),
+            "Thông tin cập nhật"
+        };
+
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this);
+        builder.setTitle("Cập nhật danh sách kênh");
+        builder.setItems(options, new android.content.DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(android.content.DialogInterface dialog, int which) {
+                switch (which) {
+                    case 0:  // Cập nhật ngay
+                        playlistUpdater.startUpdate(true);
+                        Toast.makeText(MainActivity.this, "Đang cập nhật…", Toast.LENGTH_SHORT).show();
+                        break;
+                    case 1:  // Chuyển chế độ
+                        playlistUpdater.switchMode();
+                        String newMode = playlistUpdater.getCurrentMode();
+                        Toast.makeText(MainActivity.this,
+                            "Chuyển sang " + (newMode.equals("android44") ? "Tự động (android44)" : "Chỉ HTTP"),
+                            Toast.LENGTH_SHORT).show();
+                        break;
+                    case 2:  // Thông tin
+                        Toast.makeText(MainActivity.this, playlistUpdater.getLastUpdateInfo(), Toast.LENGTH_LONG).show();
+                        break;
+                }
+            }
+        });
+        builder.show();
+    }
+
+    @Override
     protected void onStart() {
         super.onStart();
         // Re-check anything still unknown. Runs on return from the player too.
@@ -135,29 +245,67 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         if (probePool != null) probePool.shutdownNow();
+        if (periodicChecker != null) periodicChecker.shutdown();
+        if (playlistUpdater != null) playlistUpdater.shutdown();
     }
 
     // ---- data ----
 
     private void loadChannels() {
+        // Ưu tiên 1: cache từ PlaylistUpdater
+        File cacheFile = playlistUpdater.getCacheOrAssets();
+        if (cacheFile != null && cacheFile.exists()) {
+            try {
+                FileInputStream in = new FileInputStream(cacheFile);
+                all.addAll(M3uParser.parse(new BufferedReader(new InputStreamReader(in, "UTF-8"))));
+                in.close();
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Ưu tiên 2: assets fallback
         try {
             InputStream in = getAssets().open("channels.m3u");
-            all.addAll(M3uParser.parse(new BufferedReader(new InputStreamReader(in))));
+            all.addAll(M3uParser.parse(new BufferedReader(new InputStreamReader(in, "UTF-8"))));
             in.close();
         } catch (Exception ignored) {
         }
+
+        // Ưu tiên 3: external storage (giữ lại cho tương thích)
         File ext = Environment.getExternalStorageDirectory();
         for (String f : new String[]{"cartoons.m3u", "pakistan.m3u"}) {
             File file = new File(ext, f);
             if (file.exists()) {
                 try {
                     FileInputStream in = new FileInputStream(file);
-                    all.addAll(M3uParser.parse(new BufferedReader(new InputStreamReader(in))));
+                    all.addAll(M3uParser.parse(new BufferedReader(new InputStreamReader(in, "UTF-8"))));
                     in.close();
                 } catch (Exception ignored) {
                 }
             }
         }
+    }
+
+    private void reloadChannelsFromCache() {
+        // Reload mà không làm gián đoạn kênh đang xem
+        String currentUrl = null;
+        if (shown.size() > 0 && adapter.getCount() > 0) {
+            // Lưu URL kênh đầu tiên hoặc kênh đang chọn (nếu có)
+            currentUrl = shown.get(0).url;
+        }
+
+        all.clear();
+        loadChannels();
+        buildCategories();
+        refilter();
+        buildTabs();
+
+        // Giữ nguyên category hiện tại nếu vẫn tồn tại
+        if (!categories.contains(current)) {
+            current = "All";
+        }
+        selectCategory(current);
     }
 
     private void buildCategories() {

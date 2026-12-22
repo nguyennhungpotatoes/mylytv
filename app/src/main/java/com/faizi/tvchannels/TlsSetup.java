@@ -1,6 +1,7 @@
 package com.faizi.tvchannels;
 
 import android.content.Context;
+import android.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,6 +26,8 @@ import javax.net.ssl.TrustManagerFactory;
  */
 public final class TlsSetup {
 
+    public static volatile String lastError = null;
+
     public static void install(Context ctx) {
         try {
             CertificateFactory cf = CertificateFactory.getInstance("X.509");
@@ -44,8 +47,11 @@ public final class TlsSetup {
             sc.init(null, tmf.getTrustManagers(), null);
             HttpsURLConnection.setDefaultSSLSocketFactory(
                     new Tls12SocketFactory(sc.getSocketFactory()));
+            lastError = null;  // Success
         } catch (Exception e) {
             // Fall back to platform default; some HTTPS streams may fail.
+            lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            Log.e("TlsSetup", "Failed to install custom TLS", e);
         }
     }
 

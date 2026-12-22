@@ -10,8 +10,13 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateExpiredException;
+import java.security.cert.CertificateNotYetValidException;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
@@ -20,6 +25,8 @@ import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 /**
  * Tự động tải và cập nhật danh sách kênh từ GitHub repo myly-iptv.
@@ -40,10 +47,15 @@ public final class PlaylistUpdater {
     private static final String PREF_CHANNEL_COUNT = "channel_count";
     private static final String PREF_MODE = "mode";  // "android44" hoặc "http-only"
     private static final String PREF_LAST_FAIL_MS = "last_fail_ms";
+    private static final String PREF_LAST_ERROR = "last_error";  // Thông báo lỗi gần nhất
+    private static final String PREF_LAST_ERROR_TIME = "last_error_time";  // Timestamp lỗi
 
     // URL nguồn playlist
     private static final String URL_ANDROID44 = "https://raw.githubusercontent.com/nguyennhungpotatoes/myly-iptv/main/android44.m3u";
     private static final String URL_HTTP_ONLY = "https://raw.githubusercontent.com/nguyennhungpotatoes/myly-iptv/main/http-only.m3u";
+    // CDN dự phòng (jsdelivr)
+    private static final String CDN_ANDROID44 = "https://cdn.jsdelivr.net/gh/nguyennhungpotatoes/myly-iptv@main/android44.m3u";
+    private static final String CDN_HTTP_ONLY = "https://cdn.jsdelivr.net/gh/nguyennhungpotatoes/myly-iptv@main/http-only.m3u";
     // Mirror HTTP thuần (mặc định rỗng, bật sau khi tôi deploy hosting)
     private static final String HTTP_MIRROR_URL = "";  // Ví dụ: "http://cannhatheky.vn/iptv/android44.php"
 
@@ -173,12 +185,33 @@ public final class PlaylistUpdater {
     public String getLastUpdateInfo() {
         long lastUpdate = prefs.getLong(PREF_LAST_UPDATE_MS, 0);
         int count = prefs.getInt(PREF_CHANNEL_COUNT, 0);
+        String lastError = prefs.getString(PREF_LAST_ERROR, null);
+        long lastErrorTime = prefs.getLong(PREF_LAST_ERROR_TIME, 0);
+
+        StringBuilder info = new StringBuilder();
+
         if (lastUpdate == 0) {
-            return "Chưa cập nhật từ mạng";
+            info.append("Chưa cập nhật từ mạng");
+        } else {
+            SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("vi", "VN"));
+            fmt.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+            info.append(String.format(Locale.US, "%d kênh • %s", count, fmt.format(new Date(lastUpdate))));
         }
-        SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("vi", "VN"));
-        fmt.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
-        return String.format(Locale.US, "%d kênh • %s", count, fmt.format(new Date(lastUpdate)));
+
+        // Hiển thị lỗi gần nhất nếu có
+        if (lastError != null && lastErrorTime > 0) {
+            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm dd/MM", new Locale("vi", "VN"));
+            fmt.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+            info.append("\n\nLỗi gần nhất (").append(fmt.format(new Date(lastErrorTime))).append("):\n");
+            info.append(lastError);
+        }
+
+        // Hiển thị lỗi TLS nếu có
+        if (TlsSetup.lastError != null) {
+            info.append("\n\nCảnh báo TLS: ").append(TlsSetup.lastError);
+        }
+
+        return info.toString();
     }
 
     // ---- Private implementation ----
@@ -211,6 +244,7 @@ public final class PlaylistUpdater {
 
         String mode = prefs.getString(PREF_MODE, "android44");
         String primaryUrl = mode.equals("http-only") ? URL_HTTP_ONLY : URL_ANDROID44;
+        String cdnUrl = mode.equals("http-only") ? CDN_HTTP_ONLY : CDN_ANDROID44;
 
         // Thử URL chính
         DownloadResponse response = downloadPlaylist(primaryUrl, forceUpdate);
@@ -231,10 +265,16 @@ public final class PlaylistUpdater {
             return;
         }
 
+        if (response.result == DownloadResult.FAILED) {
+            // Thử CDN jsdelivr (skipCache = true)
+            Log.w(TAG, "Primary failed, trying CDN");
+            response = downloadPlaylist(cdnUrl, true);
+        }
+
         if (response.result == DownloadResult.FAILED && HTTP_MIRROR_URL.length() > 0) {
-            // Thử mirror chỉ khi URL chính lỗi (không phải 304)
-            Log.w(TAG, "Primary failed, trying mirror");
-            response = downloadPlaylist(HTTP_MIRROR_URL, true);  // Mirror luôn bỏ qua ETag
+            // Thử mirror HTTP nếu CDN cũng lỗi
+            Log.w(TAG, "CDN failed, trying mirror");
+            response = downloadPlaylist(HTTP_MIRROR_URL, true);
         }
 
         if (response.result == DownloadResult.UPDATED) {
@@ -270,6 +310,8 @@ public final class PlaylistUpdater {
 
     private DownloadResponse downloadPlaylist(String urlStr, boolean skipCache) {
         HttpURLConnection conn = null;
+        String errorMsg = null;
+
         try {
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
@@ -278,7 +320,7 @@ public final class PlaylistUpdater {
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("Accept-Encoding", "gzip");
+            // KHÔNG set "Accept-Encoding: gzip" vì không có GZIPInputStream xử lý
 
             // Gửi ETag/Last-Modified nếu có (trừ khi skipCache = true)
             if (!skipCache) {
@@ -295,7 +337,9 @@ public final class PlaylistUpdater {
                 return new DownloadResponse(DownloadResult.NOT_MODIFIED, null);
             }
             if (code != 200) {
-                Log.w(TAG, "HTTP " + code + " from " + urlStr);
+                errorMsg = "HTTP " + code + " từ " + urlStr.substring(urlStr.indexOf("//") + 2, Math.min(urlStr.indexOf("//") + 32, urlStr.length()));
+                Log.w(TAG, errorMsg);
+                saveError(errorMsg);
                 return new DownloadResponse(DownloadResult.FAILED, null);
             }
 
@@ -309,42 +353,92 @@ public final class PlaylistUpdater {
             }
             reader.close();
 
-            // Lưu ETag/Last-Modified
-            String etag = conn.getHeaderField("ETag");
-            String lastModified = conn.getHeaderField("Last-Modified");
-            if (etag != null || lastModified != null) {
-                SharedPreferences.Editor ed = prefs.edit();
-                if (etag != null) ed.putString(PREF_ETAG, etag);
-                if (lastModified != null) ed.putString(PREF_LAST_MODIFIED, lastModified);
-                ed.apply();
+            String content = sb.toString();
+
+            // CHỈ lưu ETag/Last-Modified khi !skipCache VÀ validate thành công
+            if (!skipCache && validateM3U(content)) {
+                String etag = conn.getHeaderField("ETag");
+                String lastModified = conn.getHeaderField("Last-Modified");
+                if (etag != null || lastModified != null) {
+                    SharedPreferences.Editor ed = prefs.edit();
+                    if (etag != null) ed.putString(PREF_ETAG, etag);
+                    if (lastModified != null) ed.putString(PREF_LAST_MODIFIED, lastModified);
+                    ed.apply();
+                }
             }
 
-            return new DownloadResponse(DownloadResult.UPDATED, sb.toString());
+            return new DownloadResponse(DownloadResult.UPDATED, content);
+
+        } catch (CertificateExpiredException e) {
+            errorMsg = "Chứng chỉ đã hết hạn - kiểm tra ngày giờ trên TV";
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (CertificateNotYetValidException e) {
+            errorMsg = "Chứng chỉ chưa có hiệu lực - kiểm tra ngày giờ trên TV";
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (CertPathValidatorException e) {
+            errorMsg = "Lỗi xác thực chứng chỉ: " + e.getReason();
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (SSLPeerUnverifiedException e) {
+            String host = urlStr.substring(urlStr.indexOf("//") + 2, urlStr.indexOf("/", 8));
+            errorMsg = "Không xác minh được " + host;
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (SSLHandshakeException e) {
+            errorMsg = "Lỗi bắt tay TLS/SSL: " + e.getMessage();
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (UnknownHostException e) {
+            errorMsg = "Không tìm thấy máy chủ (kiểm tra DNS/mạng)";
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
+        } catch (SocketTimeoutException e) {
+            errorMsg = "Hết thời gian chờ kết nối";
+            Log.e(TAG, errorMsg, e);
+            saveError(errorMsg);
         } catch (Exception e) {
+            errorMsg = "Lỗi mạng: " + e.getClass().getSimpleName();
             Log.e(TAG, "Download error: " + urlStr, e);
-            return new DownloadResponse(DownloadResult.FAILED, null);
+            saveError(errorMsg);
         } finally {
             if (conn != null) conn.disconnect();
         }
+
+        return new DownloadResponse(DownloadResult.FAILED, null);
+    }
+
+    private void saveError(String error) {
+        prefs.edit()
+                .putString(PREF_LAST_ERROR, error)
+                .putLong(PREF_LAST_ERROR_TIME, System.currentTimeMillis())
+                .apply();
     }
 
     /**
-     * Validate playlist:
-     * - Không rỗng
-     * - Dòng đầu (sau BOM/khoảng trắng) = #EXTM3U
-     * - Có ít nhất 1 cặp #EXTINF: + URL http(s)://
+     * Validate M3U format (không lưu file)
      */
-    private boolean validateAndSave(String content) {
+    private boolean validateM3U(String content) {
         if (content == null || content.length() == 0) {
+            saveError("Nội dung M3U rỗng");
             return false;
         }
 
         // Loại BOM nếu có
-        if (content.startsWith("\uFEFF")) {
-            content = content.substring(1);
+        String data = content;
+        if (data.startsWith("\uFEFF")) {
+            data = data.substring(1);
         }
 
-        String[] lines = content.split("\\r?\\n");
+        // Kiểm tra xem có phải HTML error không
+        String trimmed = data.trim();
+        if (trimmed.startsWith("<") || trimmed.startsWith("<!DOCTYPE")) {
+            saveError("Nhận được HTML thay vì M3U");
+            return false;
+        }
+
+        String[] lines = data.split("\\r?\\n");
         boolean foundHeader = false;
         boolean foundChannel = false;
         boolean expectingUrl = false;
@@ -371,8 +465,23 @@ public final class PlaylistUpdater {
             }
         }
 
-        if (!foundHeader || !foundChannel) {
-            Log.w(TAG, "Invalid M3U: header=" + foundHeader + " channel=" + foundChannel);
+        if (!foundHeader) {
+            saveError("Thiếu header #EXTM3U");
+            return false;
+        }
+        if (!foundChannel) {
+            saveError("Không có kênh hợp lệ (0 kênh)");
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Validate và lưu playlist
+     */
+    private boolean validateAndSave(String content) {
+        if (!validateM3U(content)) {
             return false;
         }
 
@@ -387,6 +496,7 @@ public final class PlaylistUpdater {
             File cacheFile = new File(context.getFilesDir(), CACHE_FILENAME);
             if (cacheFile.exists()) cacheFile.delete();
             if (!tmpFile.renameTo(cacheFile)) {
+                saveError("Lỗi ghi file cache");
                 Log.e(TAG, "Failed to rename temp file");
                 return false;
             }
@@ -394,6 +504,7 @@ public final class PlaylistUpdater {
             Log.d(TAG, "Playlist saved to cache: " + cacheFile.length() + " bytes");
             return true;
         } catch (Exception e) {
+            saveError("Lỗi lưu cache: " + e.getMessage());
             Log.e(TAG, "Save error", e);
             return false;
         }

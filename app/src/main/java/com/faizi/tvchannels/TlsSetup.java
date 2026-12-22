@@ -57,7 +57,7 @@ public final class TlsSetup {
                 ks.setCertificateEntry("ca" + i, certificates[i]);
             }
             TrustManagerFactory tmf = TrustManagerFactory.getInstance(
-                    TrustManagerFactory.getDefaultAlgorithm(), "Conscrypt");
+                    TrustManagerFactory.getDefaultAlgorithm());
             tmf.init(ks);
             SSLContext sc = SSLContext.getInstance("TLS", "Conscrypt");
             sc.init(null, tmf.getTrustManagers(), null);

@@ -5,7 +5,9 @@ on:
     branches:
       - main
       - master
+      - test/conscrypt-only
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:

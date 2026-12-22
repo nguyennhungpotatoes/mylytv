@@ -3,11 +3,16 @@ package com.faizi.tvchannels;
 import android.content.Context;
 import android.util.Log;
 
+import org.conscrypt.Conscrypt;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.security.KeyStore;
+import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
@@ -29,31 +34,117 @@ public final class TlsSetup {
 
     public static volatile String lastError = null;
     public static volatile String cipherInfo = "unknown";
+    private static volatile boolean installed;
 
-    public static void install(Context ctx) {
+    public static synchronized void install(Context ctx) {
+        if (installed) return;
+        String fallbackReason = null;
+
         try {
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            int providerPosition = Security.insertProviderAt(Conscrypt.newProvider(), 1);
+            if (providerPosition < 0 && Security.getProvider("Conscrypt") == null) {
+                throw new IllegalStateException("Conscrypt provider registration failed");
+            }
+
+            Certificate[] certificates = readCertificates(ctx);
+            if (certificates.length == 0) {
+                throw new IllegalStateException("No valid certificates in roots.pem");
+            }
+
             KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
             ks.load(null, null);
-            InputStream in = ctx.getResources().openRawResource(R.raw.roots);
-            Collection<? extends Certificate> certs = cf.generateCertificates(in);
-            in.close();
-            int i = 0;
-            for (Certificate c : certs) {
-                ks.setCertificateEntry("ca" + (i++), c);
+            for (int i = 0; i < certificates.length; i++) {
+                ks.setCertificateEntry("ca" + i, certificates[i]);
+            }
+            TrustManagerFactory tmf = TrustManagerFactory.getInstance(
+                    TrustManagerFactory.getDefaultAlgorithm(), "Conscrypt");
+            tmf.init(ks);
+            SSLContext sc = SSLContext.getInstance("TLS", "Conscrypt");
+            sc.init(null, tmf.getTrustManagers(), null);
+            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
+            cipherInfo = "Conscrypt 2.5.3 OK";
+            lastError = null;
+            installed = true;
+            return;
+        } catch (Throwable t) {
+            try {
+                Security.removeProvider("Conscrypt");
+            } catch (Throwable ignored) {
+                // Continue with the platform TLS fallback even if provider removal fails.
+            }
+            fallbackReason = "Fallback: " + t.getClass().getSimpleName();
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            cipherInfo = fallbackReason;
+            Log.e("TlsSetup", "Conscrypt initialization failed; using TLS socket fallback", t);
+        }
+
+        // Fallback retains the existing TLS 1.2 socket wrapper.
+        try {
+            Certificate[] certificates = readCertificates(ctx);
+            KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
+            ks.load(null, null);
+            for (int i = 0; i < certificates.length; i++) {
+                ks.setCertificateEntry("ca" + i, certificates[i]);
             }
             TrustManagerFactory tmf =
                     TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             tmf.init(ks);
             SSLContext sc = SSLContext.getInstance("TLS");
             sc.init(null, tmf.getTrustManagers(), null);
-            HttpsURLConnection.setDefaultSSLSocketFactory(
-                    new Tls12SocketFactory(sc.getSocketFactory()));
-            lastError = null;  // Success
-        } catch (Exception e) {
-            // Fall back to platform default; some HTTPS streams may fail.
-            lastError = e.getClass().getSimpleName() + ": " + e.getMessage();
-            Log.e("TlsSetup", "Failed to install custom TLS", e);
+            HttpsURLConnection.setDefaultSSLSocketFactory(new Tls12SocketFactory(sc.getSocketFactory()));
+            if (fallbackReason != null) {
+                cipherInfo = fallbackReason + " | " + cipherInfo;
+            }
+            installed = true;
+        } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            cipherInfo = fallbackReason != null
+                    ? fallbackReason + " -> Fallback failed: " + t.getClass().getSimpleName()
+                    : "Fallback failed: " + t.getClass().getSimpleName();
+            Log.e("TlsSetup", "Fallback TLS initialization failed", t);
+        }
+    }
+
+    private static Certificate[] readCertificates(Context ctx) throws Exception {
+        InputStream input = null;
+        try {
+            input = ctx.getResources().openRawResource(R.raw.roots);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+
+            String pem = new String(output.toByteArray(), "UTF-8");
+            String begin = "-----BEGIN CERTIFICATE-----";
+            String end = "-----END CERTIFICATE-----";
+            ArrayList<Certificate> certificates = new ArrayList<Certificate>();
+            CertificateFactory factory = CertificateFactory.getInstance("X.509");
+            int position = 0;
+            while (true) {
+                int start = pem.indexOf(begin, position);
+                if (start < 0) break;
+                int finish = pem.indexOf(end, start);
+                if (finish < 0) break;
+                finish += end.length();
+                String block = pem.substring(start, finish);
+                try {
+                    Collection<? extends Certificate> parsed = factory.generateCertificates(
+                            new ByteArrayInputStream(block.getBytes("UTF-8")));
+                    certificates.addAll(parsed);
+                } catch (Throwable certError) {
+                    Log.w("TlsSetup", "Skipping invalid bundled certificate", certError);
+                }
+                position = finish;
+            }
+            return certificates.toArray(new Certificate[certificates.size()]);
+        } finally {
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (IOException closeError) {
+                    Log.w("TlsSetup", "Could not close roots.pem", closeError);
+                }
+            }
         }
     }
 

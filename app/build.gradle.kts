@@ -12,6 +12,9 @@ android {
         targetSdk = 28
         versionCode = 8
         versionName = "1.7"
+        ndk {
+            abiFilters += listOf("armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -31,6 +34,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -40,6 +49,7 @@ android {
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 
     // Unit testing
     testImplementation("junit:junit:4.13.2")

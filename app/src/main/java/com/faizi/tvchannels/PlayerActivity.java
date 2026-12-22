@@ -46,7 +46,9 @@ public class PlayerActivity extends Activity {
     private ChannelStatus statusStore;
     private String url;
     private String name;
+    private SurfaceView surface;
     private DefaultTrackSelector trackSelector;
+    private int decodeFailures;
 
     private final Handler handler = new Handler();
     private boolean everReady;   // stream actually rendered at least once
@@ -65,7 +67,8 @@ public class PlayerActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        SurfaceView surface = new SurfaceView(this);
+        SurfaceView surfaceView = new SurfaceView(this);
+        surface = surfaceView;
         root.addView(surface, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -80,6 +83,11 @@ public class PlayerActivity extends Activity {
                 Gravity.CENTER));
         setContentView(root);
 
+        createPlayer();
+    }
+
+    /** Builds (or rebuilds) the player with the current quality and TLS setup. */
+    private void createPlayer() {
         Map<String, String> channelHeaders = url != null
                 ? M3uParser.getRequestHeaders(url) : new HashMap<String, String>();
         String channelUserAgent = channelHeaders.remove("User-Agent");
@@ -95,6 +103,12 @@ public class PlayerActivity extends Activity {
 
         trackSelector = new DefaultTrackSelector(this);
         Quality.apply(trackSelector, Quality.get(this));
+        // Cap the video size at 720p unless the user's quality choice is stricter:
+        // a 32" panel gains nothing above it and the API 19 decoder is fragile.
+        DefaultTrackSelector.Parameters params = trackSelector.buildUponParameters().build();
+        trackSelector.setParameters(trackSelector.buildUponParameters()
+                .setMaxVideoSize(Math.min(params.maxVideoWidth, 1280),
+                        Math.min(params.maxVideoHeight, 720)));
 
         // Bigger buffer runway = fewer, shorter stalls on weak/variable links.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
@@ -143,6 +157,16 @@ public class PlayerActivity extends Activity {
             public void onPlayerError(final PlaybackException error) {
                 Log.e("MyLyTV", "Playback error: " + error.getErrorCodeName(), error);
 
+                // Live edge drift is normal for live HLS: snap back to the live
+                // window instead of surfacing a retry toast or a dead-channel path.
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                        && player != null) {
+                    player.seekToDefaultPosition();
+                    player.prepare();
+                    player.setPlayWhenReady(true);
+                    return;
+                }
+
                 Throwable cause = error.getCause();
                 int depth = 0;
                 while (cause != null && cause.getCause() != null && depth < 7) {
@@ -176,6 +200,13 @@ public class PlayerActivity extends Activity {
         player.setPlayWhenReady(true);
     }
 
+    private void releasePlayer() {
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+    }
+
     /**
      * A playback error here does NOT mean the channel is dead. On a weak/variable
      * link the buffer drains and ExoPlayer raises a transient load error — that is a
@@ -189,6 +220,39 @@ public class PlayerActivity extends Activity {
         if (done || player == null) return;
         int code = error.errorCode;
         Log.e("NDV", "player error " + error.getErrorCodeName() + " (" + code + ")", error);
+
+        // MediaCodec on API 19 can wedge into a broken state after a decode error.
+        // First failure: soft-reset. Second: rebuild the whole player once. After
+        // that, fall through to the normal dead-channel handling.
+        if (code == PlaybackException.ERROR_CODE_DECODING_FAILED) {
+            decodeFailures++;
+            if (decodeFailures == 1) {
+                player.stop();
+                player.clearMediaItems();
+                status.setVisibility(View.VISIBLE);
+                status.setText("Đang khởi động lại bộ giải mã…");
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (done || player == null) return;
+                        player.prepare();
+                        player.setPlayWhenReady(true);
+                    }
+                }, 1500);
+                return;
+            }
+            if (decodeFailures == 2) {
+                status.setVisibility(View.VISIBLE);
+                status.setText("Đang tạo lại trình phát…");
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (done) return;
+                        releasePlayer();
+                        createPlayer();
+                    }
+                }, 500);
+                return;
+            }
+        }
 
         boolean definitive =
                 code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS

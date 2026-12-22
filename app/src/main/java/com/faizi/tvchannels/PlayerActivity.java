@@ -52,6 +52,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TlsSetup.install(getApplicationContext());
 
         statusStore = new ChannelStatus(this);
         url = getIntent().getStringExtra(EXTRA_URL);
@@ -137,7 +138,8 @@ public class PlayerActivity extends Activity {
                         diagnostic.append(": ").append(causeMessage);
                     }
                 }
-                final String toastMessage = diagnostic.toString();
+                final String toastMessage = diagnostic.toString()
+                        + "\n[" + TlsSetup.cipherInfo + "]";
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         Toast.makeText(PlayerActivity.this, toastMessage, Toast.LENGTH_LONG).show();

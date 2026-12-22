@@ -369,27 +369,47 @@ public final class PlaylistUpdater {
 
             return new DownloadResponse(DownloadResult.UPDATED, content);
 
-        } catch (CertificateExpiredException e) {
-            errorMsg = "Chứng chỉ đã hết hạn - kiểm tra ngày giờ trên TV";
-            Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
-        } catch (CertificateNotYetValidException e) {
-            errorMsg = "Chứng chỉ chưa có hiệu lực - kiểm tra ngày giờ trên TV";
-            Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
-        } catch (CertPathValidatorException e) {
-            errorMsg = "Lỗi xác thực chứng chỉ: " + e.getReason();
-            Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
         } catch (SSLPeerUnverifiedException e) {
             String host = urlStr.substring(urlStr.indexOf("//") + 2, urlStr.indexOf("/", 8));
             errorMsg = "Không xác minh được " + host;
             Log.e(TAG, errorMsg, e);
             saveError(errorMsg);
         } catch (SSLHandshakeException e) {
-            errorMsg = "Lỗi bắt tay TLS/SSL: " + e.getMessage();
-            Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
+            // Duyệt chuỗi nguyên nhân để tìm lỗi chứng chỉ cụ thể
+            Throwable cause = e.getCause();
+            int depth = 0;
+            boolean handled = false;
+
+            while (cause != null && depth < 10) {  // Giới hạn 10 bước tránh vòng lặp vô hạn
+                if (cause instanceof CertificateExpiredException) {
+                    errorMsg = "Chứng chỉ đã hết hạn - kiểm tra ngày giờ trên TV";
+                    Log.e(TAG, errorMsg, e);
+                    saveError(errorMsg);
+                    handled = true;
+                    break;
+                } else if (cause instanceof CertificateNotYetValidException) {
+                    errorMsg = "Chứng chỉ chưa có hiệu lực - kiểm tra ngày giờ trên TV";
+                    Log.e(TAG, errorMsg, e);
+                    saveError(errorMsg);
+                    handled = true;
+                    break;
+                } else if (cause instanceof CertPathValidatorException) {
+                    CertPathValidatorException cpve = (CertPathValidatorException) cause;
+                    errorMsg = "Lỗi xác thực chứng chỉ: " + cpve.getMessage();
+                    Log.e(TAG, errorMsg, e);
+                    saveError(errorMsg);
+                    handled = true;
+                    break;
+                }
+                cause = cause.getCause();
+                depth++;
+            }
+
+            if (!handled) {
+                errorMsg = "Lỗi bắt tay TLS/SSL: " + e.getMessage();
+                Log.e(TAG, errorMsg, e);
+                saveError(errorMsg);
+            }
         } catch (UnknownHostException e) {
             errorMsg = "Không tìm thấy máy chủ (kiểm tra DNS/mạng)";
             Log.e(TAG, errorMsg, e);

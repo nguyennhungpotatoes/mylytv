@@ -210,6 +210,7 @@ public final class PlaylistUpdater {
         if (TlsSetup.lastError != null) {
             info.append("\n\nCảnh báo TLS: ").append(TlsSetup.lastError);
         }
+        info.append("\nTLS cipher: ").append(TlsSetup.cipherInfo);
 
         return info.toString();
     }

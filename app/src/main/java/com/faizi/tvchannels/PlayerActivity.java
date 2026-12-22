@@ -118,7 +118,32 @@ public class PlayerActivity extends Activity {
             }
 
             @Override
-            public void onPlayerError(PlaybackException error) {
+            public void onPlayerError(final PlaybackException error) {
+                Log.e("MyLyTV", "Playback error: " + error.getErrorCodeName(), error);
+
+                Throwable cause = error.getCause();
+                int depth = 0;
+                while (cause != null && cause.getCause() != null && depth < 7) {
+                    cause = cause.getCause();
+                    depth++;
+                }
+
+                StringBuilder diagnostic = new StringBuilder("Lỗi phát: ")
+                        .append(error.getErrorCodeName());
+                if (cause != null) {
+                    diagnostic.append(" — ").append(cause.getClass().getSimpleName());
+                    String causeMessage = cause.getMessage();
+                    if (causeMessage != null && causeMessage.length() > 0) {
+                        diagnostic.append(": ").append(causeMessage);
+                    }
+                }
+                final String toastMessage = diagnostic.toString();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Toast.makeText(PlayerActivity.this, toastMessage, Toast.LENGTH_LONG).show();
+                    }
+                });
+
                 handlePlayerError(error);
             }
         });

@@ -10,6 +10,7 @@ import java.net.Socket;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
+import java.util.ArrayList;
 import java.util.Collection;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -27,6 +28,7 @@ import javax.net.ssl.TrustManagerFactory;
 public final class TlsSetup {
 
     public static volatile String lastError = null;
+    public static volatile String cipherInfo = "unknown";
 
     public static void install(Context ctx) {
         try {
@@ -65,13 +67,95 @@ class Tls12SocketFactory extends SSLSocketFactory {
 
     Tls12SocketFactory(SSLSocketFactory delegate) {
         this.delegate = delegate;
+        inspectCiphers();
+    }
+
+    private void inspectCiphers() {
+        Socket sample = null;
+        try {
+            sample = delegate.createSocket();
+            if (!(sample instanceof SSLSocket)) {
+                TlsSetup.cipherInfo = "GCM: KHONG HO TRO";
+                return;
+            }
+            String[] supported = ((SSLSocket) sample).getSupportedCipherSuites();
+            String[] wanted = {
+                    "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                    "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                    "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+            };
+            int count = 0;
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < wanted.length; i++) {
+                if (contains(supported, wanted[i])) {
+                    count++;
+                    if (count <= 2) {
+                        if (names.length() > 0) names.append(", ");
+                        names.append(shortCipherName(wanted[i]));
+                    }
+                }
+            }
+            TlsSetup.cipherInfo = count == 0 ? "GCM: KHONG HO TRO" : "GCM: OK (" + count + ") " + names;
+        } catch (Exception e) {
+            TlsSetup.cipherInfo = "GCM: probe lỗi " + e.getClass().getSimpleName();
+            Log.w("TlsSetup", "Could not inspect supported GCM ciphers", e);
+        } finally {
+            if (sample != null) {
+                try {
+                    sample.close();
+                } catch (IOException e) {
+                    Log.w("TlsSetup", "Could not close sample TLS socket", e);
+                }
+            }
+        }
+    }
+
+    private static boolean contains(String[] values, String wanted) {
+        if (values == null) return false;
+        for (String value : values) {
+            if (wanted.equals(value)) return true;
+        }
+        return false;
+    }
+
+    private static String shortCipherName(String name) {
+        if (name.indexOf("ECDHE_RSA") >= 0) return name.indexOf("AES_128") >= 0 ? "RSA128" : "RSA256";
+        return name.indexOf("AES_128") >= 0 ? "ECDSA128" : "ECDSA256";
     }
 
     private Socket enable(Socket s) {
         if (s instanceof SSLSocket) {
+            SSLSocket ssl = (SSLSocket) s;
             try {
-                ((SSLSocket) s).setEnabledProtocols(PROTOCOLS);
-            } catch (Exception ignored) {
+                String[] supportedProtocols = ssl.getSupportedProtocols();
+                ArrayList<String> enabledProtocols = new ArrayList<String>();
+                for (String protocol : PROTOCOLS) {
+                    if (contains(supportedProtocols, protocol)) enabledProtocols.add(protocol);
+                }
+                if (!enabledProtocols.isEmpty()) {
+                    ssl.setEnabledProtocols(enabledProtocols.toArray(new String[enabledProtocols.size()]));
+                }
+
+                // Preserve every currently enabled cipher, then prepend supported GCM suites.
+                String[] current = ssl.getEnabledCipherSuites();
+                String[] supported = ssl.getSupportedCipherSuites();
+                String[] gcm = {
+                        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+                };
+                ArrayList<String> merged = new ArrayList<String>();
+                for (String cipher : gcm) {
+                    if (contains(supported, cipher) && !contains(current, cipher)) merged.add(cipher);
+                }
+                for (String cipher : current) {
+                    if (!merged.contains(cipher)) merged.add(cipher);
+                }
+                ssl.setEnabledCipherSuites(merged.toArray(new String[merged.size()]));
+            } catch (Exception e) {
+                Log.w("TlsSetup", "Could not configure TLS protocols/ciphers", e);
             }
         }
         return s;

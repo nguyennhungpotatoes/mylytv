@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         countdownView = new TextView(this);
         countdownView.setTextColor(0xFFF8FAFC);
         countdownView.setTextSize(14);
-        countdownView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        countdownView.setGravity(Gravity.CENTER);
         countdownView.setSingleLine(true);
         countdownView.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
         countdownView.setMarqueeRepeatLimit(-1);

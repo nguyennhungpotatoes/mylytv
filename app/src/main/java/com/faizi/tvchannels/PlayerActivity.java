@@ -33,7 +33,9 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -68,6 +70,31 @@ public class PlayerActivity extends Activity {
     private DefaultTrackSelector trackSelector;
     private int decodeFailures;
     private int sessionIndex = -1;
+    private final List<String> channelStreams = new ArrayList<String>();
+    private int currentStreamIndex;
+    private int initialStreamIndex;
+    private boolean failoverExhausted;
+    private long bufferingStartedAt;
+    private static final long BUFFERING_TIMEOUT_MS = 14_000L;
+    private final Runnable failoverRunnable = new Runnable() {
+        @Override public void run() {
+            if (!done && !isFinishing() && isNetworkConnected()) {
+                advanceBackupStream();
+            } else if (!isNetworkConnected()) {
+                showNetworkMessage(true);
+            }
+        }
+    };
+    private final Runnable bufferingTimeout = new Runnable() {
+        @Override public void run() {
+            if (done || player == null || !isNetworkConnected()
+                    || player.getPlaybackState() != Player.STATE_BUFFERING) return;
+            if (bufferingStartedAt > 0
+                    && System.currentTimeMillis() - bufferingStartedAt >= BUFFERING_TIMEOUT_MS) {
+                onStreamFailure();
+            }
+        }
+    };
     private final Runnable pendingChannelSwitch = new Runnable() {
         @Override public void run() {
             if (done || sessionIndex < 0 || sessionIndex >= ChannelSession.channels.size()) return;
@@ -78,6 +105,7 @@ public class PlayerActivity extends Activity {
             everReady = false;
             retries = 0;
             decodeFailures = 0;
+            prepareChannelStreams();
             showChannelOsd();
             if (!isNetworkConnected()) {
                 waitingForNetwork = true;
@@ -91,11 +119,7 @@ public class PlayerActivity extends Activity {
             waitingForNetwork = false;
             showNetworkMessage(false);
             if (player == null) return;
-            status.setVisibility(View.VISIBLE);
-            status.setText("Đang tải... " + name);
-            player.setMediaSource(createMediaSource(url), true);
-            player.prepare();
-            player.setPlayWhenReady(true);
+            startCurrentStream();
         }
     };
 
@@ -121,6 +145,7 @@ public class PlayerActivity extends Activity {
         } else {
             sessionIndex = -1;
         }
+        prepareChannelStreams();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -242,8 +267,67 @@ public class PlayerActivity extends Activity {
             startNetworkPolling();
         } else {
             createPlayer();
+            startCurrentStream();
         }
         showChannelOsd();
+    }
+
+    private void prepareChannelStreams() {
+        channelStreams.clear();
+        if (sessionIndex < 0 || sessionIndex >= ChannelSession.channels.size()) {
+            if (url != null && url.length() > 0) channelStreams.add(url);
+        } else {
+            Channel selected = ChannelSession.channels.get(sessionIndex);
+            String selectedKey = normalizeChannelKey(selected.name);
+            for (Channel candidate : ChannelSession.channels) {
+                if (candidate.url != null && candidate.url.length() > 0
+                        && selectedKey.equals(normalizeChannelKey(candidate.name))
+                        && !channelStreams.contains(candidate.url)) {
+                    channelStreams.add(candidate.url);
+                }
+            }
+            if (channelStreams.isEmpty() && selected.url != null) channelStreams.add(selected.url);
+        }
+        currentStreamIndex = channelStreams.indexOf(url);
+        if (currentStreamIndex < 0) currentStreamIndex = 0;
+        initialStreamIndex = currentStreamIndex;
+        failoverExhausted = false;
+        bufferingStartedAt = 0L;
+        handler.removeCallbacks(failoverRunnable);
+        handler.removeCallbacks(bufferingTimeout);
+    }
+
+    private String normalizeChannelKey(String name) {
+        if (name == null) return "";
+        String key = name.toLowerCase(Locale.US).trim().replaceAll("\\s+", " ");
+        boolean changed;
+        do {
+            String previous = key;
+            key = key.replaceAll("\\s*\\[[^\\]]*\\]\\s*$", "")
+                    .replaceAll("\\s*\\([^\\)]*\\)\\s*$", "")
+                    .replaceAll("(?i)(?:\\s+|^)(?:hd|fhd|sd|4k|hevc|backup|du phong|server\\s+\\d+|luong\\s+\\d+)\\s*$", "")
+                    .trim().replaceAll("\\s+", " ");
+            changed = !key.equals(previous);
+        } while (changed);
+        return key;
+    }
+
+    private void startCurrentStream() {
+        if (player == null || !isNetworkConnected()) return;
+        if (!channelStreams.isEmpty()) {
+            currentStreamIndex = Math.max(0, Math.min(currentStreamIndex, channelStreams.size() - 1));
+            url = channelStreams.get(currentStreamIndex);
+        }
+        done = false;
+        retries = 0;
+        decodeFailures = 0;
+        waitingForNetwork = false;
+        showNetworkMessage(false);
+        status.setVisibility(View.VISIBLE);
+        status.setText("Đang tải... " + (name != null ? name : ""));
+        player.setMediaSource(createMediaSource(url), true);
+        player.prepare();
+        player.setPlayWhenReady(true);
     }
 
     /** Builds (or rebuilds) the player with the current quality and TLS setup. */
@@ -275,11 +359,7 @@ public class PlayerActivity extends Activity {
                 .build();
         player.setVideoSurfaceView(surface);
 
-        // Retry transient segment/load errors several times before surfacing a fatal error.
-        // These flags tolerate non-IDR keyframes and detect access units, which older
-        // TVs need for some trans coded HLS streams.
-        HlsMediaSource source = createMediaSource(url);
-
+        // startCurrentStream() owns all media-source preparation and retries.
         player.addListener(new Player.Listener() {
             @Override
             public void onVideoSizeChanged(VideoSize size) {
@@ -292,16 +372,23 @@ public class PlayerActivity extends Activity {
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     everReady = true;
-                    retries = 0;                               // recovered cleanly
+                    retries = 0;
                     waitingForNetwork = false;
                     showNetworkMessage(false);
                     status.setVisibility(View.GONE);
-                    if (url != null) statusStore.setOk(url);   // confirmed playable
+                    if (url != null) statusStore.setOk(url);
+                    failoverExhausted = false;
+                    bufferingStartedAt = 0L;
+                    handler.removeCallbacks(bufferingTimeout);
+                    handler.removeCallbacks(failoverRunnable);
                 } else if (state == Player.STATE_BUFFERING) {
                     waitingForNetwork = false;
                     showNetworkMessage(false);
                     status.setVisibility(View.VISIBLE);
                     status.setText("Đang tải...");
+                    bufferingStartedAt = System.currentTimeMillis();
+                    handler.removeCallbacks(bufferingTimeout);
+                    handler.postDelayed(bufferingTimeout, BUFFERING_TIMEOUT_MS);
                 }
             }
 
@@ -319,13 +406,13 @@ public class PlayerActivity extends Activity {
                     return;
                 }
 
-                Throwable cause = error.getCause();
-                int depth = 0;
-                while (cause != null && cause.getCause() != null && depth < 7) {
-                    cause = cause.getCause();
-                    depth++;
+                if (!isNetworkConnected()) {
+                    waitingForNetwork = true;
+                    showNetworkMessage(true);
+                    startNetworkPolling();
+                    return;
                 }
-
+                final Throwable cause = error.getCause();
                 StringBuilder diagnostic = new StringBuilder("Lỗi phát: ")
                         .append(error.getErrorCodeName());
                 if (cause != null) {
@@ -335,21 +422,10 @@ public class PlayerActivity extends Activity {
                         diagnostic.append(": ").append(causeMessage);
                     }
                 }
-                final String toastMessage = diagnostic.toString()
-                        + "\n[" + TlsSetup.cipherInfo + "]";
-                runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        Toast.makeText(PlayerActivity.this, toastMessage, Toast.LENGTH_LONG).show();
-                    }
-                });
-
-                handlePlayerError(error);
+                Log.e("MyLyTV", diagnostic.toString() + " [" + TlsSetup.cipherInfo + "]");
+                onStreamFailure();
             }
         });
-
-        player.setMediaSource(source);
-        player.prepare();
-        player.setPlayWhenReady(true);
     }
 
     private HlsMediaSource createMediaSource(String mediaUrl) {
@@ -400,13 +476,7 @@ public class PlayerActivity extends Activity {
                 if (player == null) {
                     createPlayer();
                 } else {
-                    retries = 0;
-                    done = false;
-                    status.setVisibility(View.VISIBLE);
-                    status.setText("Đang tải... " + (name != null ? name : ""));
-                    player.setMediaSource(createMediaSource(url), true);
-                    player.prepare();
-                    player.setPlayWhenReady(true);
+                    startCurrentStream();
                 }
             } else {
                 waitingForNetwork = true;
@@ -486,6 +556,53 @@ public class PlayerActivity extends Activity {
      *     (bad HTTP status / not found / unsupported) AND it never started,
      *   - never hide a channel that already played, or one that only timed out.
      */
+    private void onStreamFailure() {
+        handler.removeCallbacks(bufferingTimeout);
+        bufferingStartedAt = 0L;
+        if (!isNetworkConnected()) {
+            waitingForNetwork = true;
+            showNetworkMessage(true);
+            status.setVisibility(View.GONE);
+            startNetworkPolling();
+            return;
+        }
+        if (channelStreams.size() < 2 || failoverExhausted) {
+            showFailoverExhaustedMessage();
+            return;
+        }
+
+        int nextIndex = (currentStreamIndex + 1) % channelStreams.size();
+        if (nextIndex == initialStreamIndex) {
+            failoverExhausted = true;
+            showFailoverExhaustedMessage();
+            return;
+        }
+        currentStreamIndex = nextIndex;
+        url = channelStreams.get(currentStreamIndex);
+        status.setVisibility(View.VISIBLE);
+        status.setText("Đang thử nguồn dự phòng...");
+        handler.removeCallbacks(failoverRunnable);
+        handler.postDelayed(failoverRunnable, 1200L);
+    }
+
+    private void advanceBackupStream() {
+        if (!isNetworkConnected()) {
+            waitingForNetwork = true;
+            showNetworkMessage(true);
+            status.setVisibility(View.GONE);
+            startNetworkPolling();
+            return;
+        }
+        startCurrentStream();
+    }
+
+    private void showFailoverExhaustedMessage() {
+        handler.removeCallbacks(failoverRunnable);
+        status.setVisibility(View.VISIBLE);
+        status.setText("Kênh tạm thời không thể xem và sẽ sớm được khắc phục tự động. "
+                + "Bấm Lên/Xuống để đổi kênh hoặc OK để mở danh sách.");
+    }
+
     private void handlePlayerError(PlaybackException error) {
         if (done || player == null) return;
         int code = error.errorCode;

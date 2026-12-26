@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
@@ -133,8 +134,8 @@ public class PlayerActivity extends Activity {
         // TVs need for some trans coded HLS streams.
         HlsMediaSource source = new HlsMediaSource.Factory(http)
                 .setExtractorFactory(new DefaultHlsExtractorFactory(
-                        DefaultHlsExtractorFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
-                                | DefaultHlsExtractorFactory.FLAG_DETECT_ACCESS_UNITS,
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                                | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
                         false))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6))
                 .createMediaSource(MediaItem.fromUri(url));

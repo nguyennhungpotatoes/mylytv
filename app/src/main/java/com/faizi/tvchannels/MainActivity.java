@@ -184,7 +184,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams countdownLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         countdownLp.setMargins(dip(12), 0, dip(12), 0);
-        header.addView(countdownView, countdownLp);
+        countdownView.setLayoutParams(countdownLp);
+        header.addView(countdownView);
 
         clockView = new TextView(this);
         clockView.setTextColor(0xFFF8FAFC);
@@ -195,7 +196,7 @@ public class MainActivity extends Activity {
         clockView.setPadding(dip(16), 0, 0, 0);
         clockView.setText(formatClock(Calendar.getInstance()));
         header.addView(clockView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         rootV.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

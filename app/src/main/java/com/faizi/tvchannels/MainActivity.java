@@ -174,7 +174,10 @@ public class MainActivity extends Activity {
         countdownView.setTextSize(14);
         countdownView.setGravity(Gravity.CENTER);
         countdownView.setSingleLine(true);
-        countdownView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        countdownView.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        countdownView.setMarqueeRepeatLimit(-1);
+        countdownView.setHorizontallyScrolling(true);
+        countdownView.setSelected(true);
         countdownView.setPadding(dip(14), dip(9), dip(14), dip(9));
         countdownView.setBackgroundDrawable(createCountdownCardBackground());
         countdownView.setText(formatCountdown(Calendar.getInstance()));
@@ -219,6 +222,8 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        list.setPadding(dip(22), dip(12), dip(22), dip(16));
+        list.setClipToPadding(false);
         list.setBackgroundColor(0xFF0F0B14);
         list.setCacheColorHint(0xFF0F0B14);
         list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -332,9 +337,10 @@ public class MainActivity extends Activity {
         List<String> todayEvents = buildUpcomingEvents(date, lunar, 0);
         if (!todayEvents.isEmpty()) {
             StringBuilder todayText = new StringBuilder("Hôm nay: ");
-            for (String event : todayEvents) {
+            int eventCount = Math.min(3, todayEvents.size());
+            for (int i = 0; i < eventCount; i++) {
                 if (todayText.length() > 7) todayText.append("  •  ");
-                todayText.append(event);
+                todayText.append(todayEvents.get(i));
             }
             return todayText.toString();
         }
@@ -526,6 +532,34 @@ public class MainActivity extends Activity {
     }
 
     private void openInstalledAppsSettings() {
+        try {
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            java.util.List<android.content.pm.ResolveInfo> homes =
+                    getPackageManager().queryIntentActivities(homeIntent, 0);
+            for (android.content.pm.ResolveInfo info : homes) {
+                if (info == null || info.activityInfo == null) continue;
+                String packageName = info.activityInfo.packageName;
+                if (packageName == null || packageName.equals(getPackageName())) continue;
+                android.content.pm.ApplicationInfo appInfo = info.activityInfo.applicationInfo;
+                if (appInfo == null
+                        || (appInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0) continue;
+                Intent launchHome = new Intent(Intent.ACTION_MAIN);
+                launchHome.addCategory(Intent.CATEGORY_HOME);
+                launchHome.setComponent(new android.content.ComponentName(
+                        packageName, info.activityInfo.name));
+                launchHome.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(launchHome);
+                    return;
+                } catch (Exception ignored) {
+                    // Continue to another non-MyLy home activity.
+                }
+            }
+        } catch (Exception ignored) {
+            // Use the system app-management screens below if launcher discovery fails.
+        }
+
         Intent[] intents = {
                 new Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS),
                 new Intent(android.provider.Settings.ACTION_APPLICATION_SETTINGS),
@@ -726,14 +760,17 @@ public class MainActivity extends Activity {
             final TextView tab = new TextView(this);
             tab.setText(cat);
             tab.setTextSize(17);
-            tab.setPadding(dip(18), dip(10), dip(18), dip(10));
+            tab.setPadding(dip(15), dip(7), dip(15), dip(7));
             tab.setFocusable(false);
             tab.setFocusableInTouchMode(false);
             tab.setBackgroundDrawable(tabBackground());
             tab.setSelected(cat.equals(current));
             tab.setTextColor(cat.equals(current) ? 0xFFF8FAFC : 0xFFCBD5E1);
             tab.setTypeface(null, cat.equals(current) ? Typeface.BOLD : Typeface.NORMAL);
-            tabsRow.addView(tab);
+            LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tabLp.setMargins(0, 0, dip(11), 0);
+            tabsRow.addView(tab, tabLp);
         }
     }
 

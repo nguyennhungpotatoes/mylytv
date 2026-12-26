@@ -81,7 +81,7 @@ public class PlayerActivity extends Activity {
             showNetworkMessage(false);
             if (player == null) return;
             status.setVisibility(View.VISIBLE);
-            status.setText("Loading " + name + " ...");
+            status.setText("Đang tải... " + name);
             player.setMediaSource(createMediaSource(url), true);
             player.prepare();
             player.setPlayWhenReady(true);
@@ -122,8 +122,8 @@ public class PlayerActivity extends Activity {
         status.setTextColor(Color.WHITE);
         status.setTextSize(18);
         status.setGravity(Gravity.CENTER);
-        status.setText("Loading " + (name != null ? name : "") + " ...\n"
-                + "(Press ▲ Up for quality: " + Quality.NAMES[Quality.get(this)] + ")");
+        status.setText("Đang tải... " + (name != null ? name : "") + "\n"
+                + "(Nhấn ▲ Lên để đổi chất lượng: " + Quality.NAMES[Quality.get(this)] + ")");
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
@@ -224,7 +224,7 @@ public class PlayerActivity extends Activity {
                     waitingForNetwork = false;
                     showNetworkMessage(false);
                     status.setVisibility(View.VISIBLE);
-                    status.setText("Buffering ...");
+                    status.setText("Đang tải...");
                 }
             }
 
@@ -326,7 +326,7 @@ public class PlayerActivity extends Activity {
                     retries = 0;
                     done = false;
                     status.setVisibility(View.VISIBLE);
-                    status.setText("Loading " + (name != null ? name : "") + " ...");
+                    status.setText("Đang tải... " + (name != null ? name : ""));
                     player.setMediaSource(createMediaSource(url), true);
                     player.prepare();
                     player.setPlayWhenReady(true);
@@ -447,7 +447,7 @@ public class PlayerActivity extends Activity {
         if (retries < MAX_RETRIES) {
             retries++;
             status.setVisibility(View.VISIBLE);
-            status.setText("Reconnecting… (" + retries + "/" + MAX_RETRIES + ")");
+            status.setText("Đang tải... (thử lại " + retries + "/" + MAX_RETRIES + ")");
             handler.postDelayed(new Runnable() {
                 @Override public void run() {
                     if (done || player == null) return;

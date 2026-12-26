@@ -11,6 +11,7 @@ import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,6 +19,7 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -29,7 +31,10 @@ import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 @OptIn(markerClass = UnstableApi.class)
@@ -51,7 +56,13 @@ public class PlayerActivity extends Activity {
     private String url;
     private String name;
     private SurfaceView surface;
-    private TextView channelOsd;
+    private LinearLayout channelOsd;
+    private TextView channelNumberView;
+    private TextView channelNameView;
+    private TextView resolutionView;
+    private TextView clockView;
+    private int videoWidth;
+    private int videoHeight;
     private TextView networkMessage;
     private boolean waitingForNetwork;
     private DefaultTrackSelector trackSelector;
@@ -127,18 +138,77 @@ public class PlayerActivity extends Activity {
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
-        channelOsd = new TextView(this);
-        channelOsd.setTextColor(Color.WHITE);
-        channelOsd.setTextSize(18);
+        channelOsd = new LinearLayout(this);
+        channelOsd.setOrientation(LinearLayout.HORIZONTAL);
         channelOsd.setGravity(Gravity.CENTER_VERTICAL);
-        channelOsd.setSingleLine(true);
-        channelOsd.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        channelOsd.setPadding(dip(18), dip(12), dip(18), dip(12));
+        channelOsd.setPadding(dip(12), dip(7), dip(12), dip(7));
         android.graphics.drawable.GradientDrawable osdBackground = new android.graphics.drawable.GradientDrawable();
-        osdBackground.setColor(0xE6192636);
-        osdBackground.setCornerRadius(dip(8));
-        osdBackground.setStroke(dip(1), 0xFF60758C);
+        osdBackground.setColor(0xD91B0E1D);
+        osdBackground.setCornerRadius(dip(9));
+        osdBackground.setStroke(dip(1), 0xFFEC4899);
         channelOsd.setBackgroundDrawable(osdBackground);
+
+        LinearLayout leftGroup = new LinearLayout(this);
+        leftGroup.setOrientation(LinearLayout.HORIZONTAL);
+        leftGroup.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams leftGroupLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        channelOsd.addView(leftGroup, leftGroupLp);
+
+        channelNumberView = new TextView(this);
+        channelNumberView.setTextColor(0xFFFFFFFF);
+        channelNumberView.setTextSize(15);
+        channelNumberView.setTypeface(null, android.graphics.Typeface.BOLD);
+        channelNumberView.setGravity(Gravity.CENTER);
+        channelNumberView.setPadding(dip(9), dip(3), dip(9), dip(3));
+        android.graphics.drawable.GradientDrawable numberBg = new android.graphics.drawable.GradientDrawable();
+        numberBg.setColor(0xFFEC4899);
+        numberBg.setCornerRadius(dip(6));
+        channelNumberView.setBackgroundDrawable(numberBg);
+        leftGroup.addView(channelNumberView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        channelNameView = new TextView(this);
+        channelNameView.setTextColor(0xFFFFFFFF);
+        channelNameView.setTextSize(17);
+        channelNameView.setTypeface(null, android.graphics.Typeface.BOLD);
+        channelNameView.setSingleLine(true);
+        channelNameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams channelNameLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        channelNameLp.leftMargin = dip(8);
+        leftGroup.addView(channelNameView, channelNameLp);
+
+        LinearLayout rightGroup = new LinearLayout(this);
+        rightGroup.setOrientation(LinearLayout.HORIZONTAL);
+        rightGroup.setGravity(Gravity.CENTER_VERTICAL);
+        channelOsd.addView(rightGroup, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        resolutionView = new TextView(this);
+        resolutionView.setTextColor(0xFFF472B6);
+        resolutionView.setTextSize(14);
+        resolutionView.setTypeface(null, android.graphics.Typeface.BOLD);
+        resolutionView.setGravity(Gravity.CENTER);
+        resolutionView.setPadding(dip(7), dip(3), dip(7), dip(3));
+        android.graphics.drawable.GradientDrawable resolutionBg = new android.graphics.drawable.GradientDrawable();
+        resolutionBg.setColor(0x331B0E1D);
+        resolutionBg.setCornerRadius(dip(5));
+        resolutionBg.setStroke(dip(1), 0xFFF472B6);
+        resolutionView.setBackgroundDrawable(resolutionBg);
+        resolutionView.setVisibility(View.GONE);
+        rightGroup.addView(resolutionView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        clockView = new TextView(this);
+        clockView.setTextColor(0xFFF8FAFC);
+        clockView.setTextSize(15);
+        clockView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        LinearLayout.LayoutParams clockLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clockLp.leftMargin = dip(8);
+        rightGroup.addView(clockView, clockLp);
+
         channelOsd.setVisibility(View.GONE);
         FrameLayout.LayoutParams osdLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -211,6 +281,13 @@ public class PlayerActivity extends Activity {
         HlsMediaSource source = createMediaSource(url);
 
         player.addListener(new Player.Listener() {
+            @Override
+            public void onVideoSizeChanged(VideoSize size) {
+                videoWidth = size.width;
+                videoHeight = size.height;
+                updateResolutionBadge();
+            }
+
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
@@ -349,14 +426,35 @@ public class PlayerActivity extends Activity {
         showChannelOsd();
     }
 
+    private void updateResolutionBadge() {
+        if (resolutionView == null) return;
+        if (videoWidth <= 0 || videoHeight <= 0) {
+            resolutionView.setVisibility(View.GONE);
+            return;
+        }
+        String currentName = name == null ? "" : name.toLowerCase(Locale.US);
+        if (currentName.contains("radio") || currentName.contains("fm ")
+                || currentName.startsWith("fm") || currentName.contains("audio")) {
+            resolutionView.setVisibility(View.GONE);
+            return;
+        }
+        resolutionView.setText(videoHeight + "p");
+        resolutionView.setVisibility(View.VISIBLE);
+    }
+
     private void showChannelOsd() {
         if (channelOsd == null) return;
         if (sessionIndex >= 0 && sessionIndex < ChannelSession.channels.size()) {
             Channel channel = ChannelSession.channels.get(sessionIndex);
-            channelOsd.setText((sessionIndex + 1) + " • " + channel.name + " • " + channel.category);
+            channelNumberView.setText(String.valueOf(sessionIndex + 1));
+            channelNameView.setText(channel.name != null ? channel.name : "");
         } else {
-            channelOsd.setText(name != null ? name : "");
+            channelNumberView.setText("");
+            channelNameView.setText(name != null ? name : "");
         }
+        clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault())
+                .format(Calendar.getInstance().getTime()));
+        updateResolutionBadge();
         channelOsd.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideOsd);
         handler.postDelayed(hideOsd, OSD_HIDE_DELAY_MS);

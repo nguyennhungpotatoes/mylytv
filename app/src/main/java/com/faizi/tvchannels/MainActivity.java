@@ -336,8 +336,8 @@ public class MainActivity extends Activity {
         // 4 30/4, 5 1/5, 6 Quốc khánh (2/9), 7 Ông Công Ông Táo (23/12 ÂL),
         // 8 Tết Nguyên đán (1/1 ÂL), 9 Tết Trung thu (15/8 ÂL)
         String[] names = {
-                "Mùng 1", "Rằm", "Tết Dương lịch", "Giỗ Tổ Hùng Vương",
-                "Giải phóng miền Nam", "Quốc tế Lao động", "Quốc khánh",
+                "Mồng 1", "Rằm", "Tết Dương", "Giỗ Tổ Hùng Vương",
+                "30/4", "1/5", "2/9",
                 "Ông Công Ông Táo", "Tết Nguyên đán", "Tết Trung thu"
         };
 
@@ -374,7 +374,9 @@ public class MainActivity extends Activity {
             int[] event = found.get(i);
             if (limit > 0 && labels.size() >= limit) break;
             if (event[0] == 0) {
-                labels.add(names[event[1]]);
+                String todayName = names[event[1]];
+                if (event[1] == 0 || event[1] == 1) todayName += " T" + lunar[1];
+                labels.add(todayName);
             } else {
                 String eventName = names[event[1]];
                 if (event[1] == 0 || event[1] == 1) {
@@ -382,9 +384,9 @@ public class MainActivity extends Activity {
                     lunarDate.add(Calendar.DAY_OF_YEAR, event[0]);
                     int[] lunarEvent = LunarDate.convertSolar2Lunar(lunarDate.get(Calendar.DAY_OF_MONTH),
                             lunarDate.get(Calendar.MONTH) + 1, lunarDate.get(Calendar.YEAR), 7);
-                    eventName += " tháng " + lunarEvent[1];
+                    eventName += " T" + lunarEvent[1];
                 }
-                labels.add("Còn " + event[0] + " ngày nữa đến " + eventName);
+                labels.add(eventName + ": " + event[0] + " ngày");
             }
         }
         return labels;

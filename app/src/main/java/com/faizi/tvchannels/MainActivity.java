@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
         countdownView = new TextView(this);
         countdownView.setTextColor(0xFFF8FAFC);
         countdownView.setTextSize(14);
-        countdownView.setGravity(Gravity.CENTER);
+        countdownView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         countdownView.setSingleLine(true);
         countdownView.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
         countdownView.setMarqueeRepeatLimit(-1);
@@ -181,8 +181,10 @@ public class MainActivity extends Activity {
         countdownView.setPadding(dip(14), dip(9), dip(14), dip(9));
         countdownView.setBackgroundDrawable(createCountdownCardBackground());
         countdownView.setText(formatCountdown(Calendar.getInstance()));
-        header.addView(countdownView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams countdownLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        countdownLp.setMargins(dip(12), 0, dip(12), 0);
+        header.addView(countdownView, countdownLp);
 
         clockView = new TextView(this);
         clockView.setTextColor(0xFFF8FAFC);

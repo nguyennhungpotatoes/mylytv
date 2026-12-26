@@ -10,8 +10,8 @@ android {
         applicationId = "com.faizi.tvchannels"
         minSdk = 19
         targetSdk = 28
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
         ndk {
             abiFilters += listOf("armeabi-v7a")
         }

@@ -55,12 +55,15 @@ public class MainActivity extends Activity {
     private ScheduledExecutorService periodicChecker;
     private Handler uiHandler;
     private TextView clockView;
+    private TextView countdownView;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
-            if (clockView == null) return;
-            clockView.setText(formatClock());
-            uiHandler.postDelayed(this, 30000);
+            if (clockView == null || countdownView == null) return;
+            Calendar now = Calendar.getInstance();
+            clockView.setText(formatClock(now));
+            countdownView.setText(formatCountdown(now));
+            uiHandler.postDelayed(this, 60000);
         }
     };
 
@@ -159,11 +162,23 @@ public class MainActivity extends Activity {
         clockView.setTextColor(0xFFB0B0B0);
         clockView.setTextSize(15);
         clockView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        clockView.setText(formatClock());
+        clockView.setSingleLine(true);
+        clockView.setText(formatClock(Calendar.getInstance()));
         header.addView(clockView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         rootV.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        countdownView = new TextView(this);
+        countdownView.setTextColor(0xFFE7D9A5);
+        countdownView.setTextSize(14);
+        countdownView.setGravity(Gravity.CENTER);
+        countdownView.setSingleLine(true);
+        countdownView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        countdownView.setPadding(dip(10), dip(4), dip(10), dip(4));
+        countdownView.setText(formatCountdown(Calendar.getInstance()));
+        rootV.addView(countdownView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // --- Tab bar ---
@@ -220,8 +235,7 @@ public class MainActivity extends Activity {
         uiHandler.post(clockTick);
     }
 
-    private String formatClock() {
-        Calendar cal = Calendar.getInstance();
+    private String formatClock(Calendar cal) {
         int day = cal.get(Calendar.DAY_OF_MONTH);
         int month = cal.get(Calendar.MONTH) + 1;
         int year = cal.get(Calendar.YEAR);
@@ -230,6 +244,100 @@ public class MainActivity extends Activity {
         int[] lunar = LunarDate.convertSolar2Lunar(day, month, year, 7);
         String lunarText = lunar[0] + "/" + lunar[1] + (lunar[3] == 1 ? "N" : "");
         return solar + " (" + lunarText + " ÂL)";
+    }
+
+    private String formatCountdown(Calendar today) {
+        Calendar date = (Calendar) today.clone();
+        date.set(Calendar.HOUR_OF_DAY, 0);
+        date.set(Calendar.MINUTE, 0);
+        date.set(Calendar.SECOND, 0);
+        date.set(Calendar.MILLISECOND, 0);
+        int day = date.get(Calendar.DAY_OF_MONTH);
+        int month = date.get(Calendar.MONTH) + 1;
+        int year = date.get(Calendar.YEAR);
+        int[] lunar = LunarDate.convertSolar2Lunar(day, month, year, 7);
+
+        String todayEvents = getTodayEvents(day, month, lunar);
+        if (todayEvents.length() > 0) return "Hôm nay: " + todayEvents;
+
+        int untilLunarMark = daysUntilLunarMark(date, lunar);
+        int untilSolarEvent = daysUntilSolarEvent(date);
+        int untilTet = daysUntilTet(date, lunar);
+
+        return "Mùng 1/Rằm: " + untilLunarMark + " ngày"
+                + " • Lễ: " + untilSolarEvent + " ngày đến " + solarEventName(date, untilSolarEvent)
+                + " • Tết ÂL: " + untilTet + " ngày";
+    }
+
+    private String getTodayEvents(int solarDay, int solarMonth, int[] lunar) {
+        List<String> events = new ArrayList<>();
+        if (lunar[0] == 1) events.add("Mùng 1 ÂL");
+        else if (lunar[0] == 15) events.add("Rằm");
+        if (solarDay == 1 && solarMonth == 1) events.add("Tết Dương lịch");
+        if (solarDay == 30 && solarMonth == 4) events.add("30/4");
+        if (solarDay == 2 && solarMonth == 9) events.add("2/9");
+        if (lunar[0] == 1 && lunar[1] == 1) events.add("Tết Nguyên đán");
+        if (events.isEmpty()) return "";
+        StringBuilder text = new StringBuilder();
+        for (String event : events) {
+            if (text.length() > 0) text.append(" • ");
+            text.append(event);
+        }
+        return text.toString();
+    }
+
+    private int daysUntilLunarMark(Calendar date, int[] lunar) {
+        int best = Integer.MAX_VALUE;
+        int remaining = lunar[0] <= 15 ? 15 - lunar[0] : 0;
+        if (remaining > 0) best = remaining;
+        for (int offset = 1; offset <= 31; offset++) {
+            Calendar candidate = (Calendar) date.clone();
+            candidate.add(Calendar.DAY_OF_YEAR, offset);
+            int[] next = LunarDate.convertSolar2Lunar(candidate.get(Calendar.DAY_OF_MONTH),
+                    candidate.get(Calendar.MONTH) + 1, candidate.get(Calendar.YEAR), 7);
+            if (next[0] == 1 || next[0] == 15) {
+                best = Math.min(best, offset);
+                break;
+            }
+        }
+        return best == Integer.MAX_VALUE ? 1 : best;
+    }
+
+    private int daysUntilTet(Calendar date, int[] lunar) {
+        if (lunar[0] == 1 && lunar[1] == 1) return 0;
+        for (int offset = 1; offset <= 370; offset++) {
+            Calendar candidate = (Calendar) date.clone();
+            candidate.add(Calendar.DAY_OF_YEAR, offset);
+            int[] next = LunarDate.convertSolar2Lunar(candidate.get(Calendar.DAY_OF_MONTH),
+                    candidate.get(Calendar.MONTH) + 1, candidate.get(Calendar.YEAR), 7);
+            if (next[0] == 1 && next[1] == 1) return offset;
+        }
+        return 365;
+    }
+
+    private int daysUntilSolarEvent(Calendar date) {
+        int best = Integer.MAX_VALUE;
+        for (int offset = 1; offset <= 370; offset++) {
+            Calendar candidate = (Calendar) date.clone();
+            candidate.add(Calendar.DAY_OF_YEAR, offset);
+            int d = candidate.get(Calendar.DAY_OF_MONTH);
+            int m = candidate.get(Calendar.MONTH) + 1;
+            if ((d == 1 && m == 1) || (d == 30 && m == 4) || (d == 2 && m == 9)) {
+                best = offset;
+                break;
+            }
+        }
+        return best == Integer.MAX_VALUE ? 365 : best;
+    }
+
+    private String solarEventName(Calendar date, int days) {
+        Calendar target = (Calendar) date.clone();
+        target.add(Calendar.DAY_OF_YEAR, days);
+        int d = target.get(Calendar.DAY_OF_MONTH);
+        int m = target.get(Calendar.MONTH) + 1;
+        if (d == 1 && m == 1) return "Tết Dương lịch";
+        if (d == 30 && m == 4) return "30/4";
+        return "2/9";
     }
 
     private int dip(int dp) {

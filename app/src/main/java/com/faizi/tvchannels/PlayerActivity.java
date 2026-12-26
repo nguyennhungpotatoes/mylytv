@@ -1,6 +1,6 @@
 package com.faizi.tvchannels;
 
-import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -36,6 +36,8 @@ public class PlayerActivity extends Activity {
 
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_NAME = "name";
+    private static final long CHANNEL_SWITCH_DEBOUNCE_MS = 350L;
+    private static final long OSD_HIDE_DELAY_MS = 3500L;
 
     // Masquerade as a desktop browser so UA-filtered CDNs (e.g. Cartoon Network) serve us.
     private static final String BROWSER_UA =
@@ -48,8 +50,28 @@ public class PlayerActivity extends Activity {
     private String url;
     private String name;
     private SurfaceView surface;
+    private TextView channelOsd;
     private DefaultTrackSelector trackSelector;
     private int decodeFailures;
+    private int sessionIndex = -1;
+    private final Runnable pendingChannelSwitch = new Runnable() {
+        @Override public void run() {
+            if (done || player == null || sessionIndex < 0 || sessionIndex >= ChannelSession.channels.size()) return;
+            Channel target = ChannelSession.channels.get(sessionIndex);
+            url = target.url;
+            name = target.name;
+            ChannelSession.setCurrent(sessionIndex);
+            everReady = false;
+            retries = 0;
+            decodeFailures = 0;
+            status.setVisibility(View.VISIBLE);
+            status.setText("Loading " + name + " ...");
+            showChannelOsd();
+            player.setMediaSource(createMediaSource(url), true);
+            player.prepare();
+            player.setPlayWhenReady(true);
+        }
+    };
 
     private final Handler handler = new Handler();
     private boolean everReady;   // stream actually rendered at least once
@@ -65,6 +87,14 @@ public class PlayerActivity extends Activity {
         statusStore = new ChannelStatus(this);
         url = getIntent().getStringExtra(EXTRA_URL);
         name = getIntent().getStringExtra(EXTRA_NAME);
+        sessionIndex = ChannelSession.index;
+        if (sessionIndex >= 0 && sessionIndex < ChannelSession.channels.size()) {
+            Channel target = ChannelSession.channels.get(sessionIndex);
+            url = target.url;
+            name = target.name;
+        } else {
+            sessionIndex = -1;
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -82,26 +112,32 @@ public class PlayerActivity extends Activity {
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
+        channelOsd = new TextView(this);
+        channelOsd.setTextColor(Color.WHITE);
+        channelOsd.setTextSize(18);
+        channelOsd.setGravity(Gravity.CENTER_VERTICAL);
+        channelOsd.setSingleLine(true);
+        channelOsd.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        channelOsd.setPadding(dip(18), dip(12), dip(18), dip(12));
+        android.graphics.drawable.GradientDrawable osdBackground = new android.graphics.drawable.GradientDrawable();
+        osdBackground.setColor(0xE6192636);
+        osdBackground.setCornerRadius(dip(8));
+        osdBackground.setStroke(dip(1), 0xFF60758C);
+        channelOsd.setBackgroundDrawable(osdBackground);
+        channelOsd.setVisibility(View.GONE);
+        FrameLayout.LayoutParams osdLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        osdLp.setMargins(dip(24), 0, dip(24), dip(24));
+        root.addView(channelOsd, osdLp);
         setContentView(root);
 
         createPlayer();
+        showChannelOsd();
     }
 
     /** Builds (or rebuilds) the player with the current quality and TLS setup. */
     private void createPlayer() {
-        Map<String, String> channelHeaders = url != null
-                ? M3uParser.getRequestHeaders(url) : new HashMap<String, String>();
-        String channelUserAgent = channelHeaders.remove("User-Agent");
-
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent(channelUserAgent != null ? channelUserAgent : BROWSER_UA)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(8000)
-                .setReadTimeoutMs(10000);
-        if (!channelHeaders.isEmpty()) {
-            http.setDefaultRequestProperties(channelHeaders);
-        }
-
         trackSelector = new DefaultTrackSelector(this);
         Quality.apply(trackSelector, Quality.get(this));
         // Cap the video size at 720p unless the user's quality choice is stricter:
@@ -132,13 +168,7 @@ public class PlayerActivity extends Activity {
         // Retry transient segment/load errors several times before surfacing a fatal error.
         // These flags tolerate non-IDR keyframes and detect access units, which older
         // TVs need for some trans coded HLS streams.
-        HlsMediaSource source = new HlsMediaSource.Factory(http)
-                .setExtractorFactory(new DefaultHlsExtractorFactory(
-                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
-                                | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-                        false))
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6))
-                .createMediaSource(MediaItem.fromUri(url));
+        HlsMediaSource source = createMediaSource(url);
 
         player.addListener(new Player.Listener() {
             @Override
@@ -199,6 +229,58 @@ public class PlayerActivity extends Activity {
         player.setMediaSource(source);
         player.prepare();
         player.setPlayWhenReady(true);
+    }
+
+    private HlsMediaSource createMediaSource(String mediaUrl) {
+        Map<String, String> channelHeaders = mediaUrl != null
+                ? M3uParser.getRequestHeaders(mediaUrl) : new HashMap<String, String>();
+        String channelUserAgent = channelHeaders.remove("User-Agent");
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setUserAgent(channelUserAgent != null ? channelUserAgent : BROWSER_UA)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(8000)
+                .setReadTimeoutMs(10000);
+        if (!channelHeaders.isEmpty()) http.setDefaultRequestProperties(channelHeaders);
+
+        return new HlsMediaSource.Factory(http)
+                .setExtractorFactory(new DefaultHlsExtractorFactory(
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                                | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+                        false))
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6))
+                .createMediaSource(MediaItem.fromUri(mediaUrl));
+    }
+
+    private void requestChannelSwitch(int direction) {
+        if (ChannelSession.channels.isEmpty()) return;
+        int count = ChannelSession.channels.size();
+        sessionIndex = sessionIndex < 0 ? 0 : (sessionIndex + direction + count) % count;
+        handler.removeCallbacks(pendingChannelSwitch);
+        handler.postDelayed(pendingChannelSwitch, CHANNEL_SWITCH_DEBOUNCE_MS);
+        showChannelOsd();
+    }
+
+    private void showChannelOsd() {
+        if (channelOsd == null) return;
+        if (sessionIndex >= 0 && sessionIndex < ChannelSession.channels.size()) {
+            Channel channel = ChannelSession.channels.get(sessionIndex);
+            channelOsd.setText((sessionIndex + 1) + " • " + channel.name + " • " + channel.category);
+        } else {
+            channelOsd.setText(name != null ? name : "");
+        }
+        channelOsd.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideOsd);
+        handler.postDelayed(hideOsd, OSD_HIDE_DELAY_MS);
+    }
+
+    private final Runnable hideOsd = new Runnable() {
+        @Override public void run() {
+            if (channelOsd != null) channelOsd.setVisibility(View.GONE);
+        }
+    };
+
+    private int dip(int dp) {
+        return (int) (getResources().getDisplayMetrics().density * dp + 0.5f);
     }
 
     private void releasePlayer() {
@@ -308,9 +390,46 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            int keyCode = event.getKeyCode();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_UP
+                    || keyCode == KeyEvent.KEYCODE_PAGE_UP) {
+                requestChannelSwitch(1);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN
+                    || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
+                requestChannelSwitch(-1);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                showChannelOsd();
+                return true;
+            }
+        }
+        // Leave Back, Home, Power, Volume, Mute and all other system keys untouched.
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        returnLastChannelIndex();
+        super.onBackPressed();
+    }
+
+    private void returnLastChannelIndex() {
+        ChannelSession.setCurrent(sessionIndex);
+        Intent result = new Intent();
+        result.putExtra(MainActivity.EXTRA_RETURN_INDEX, sessionIndex);
+        setResult(RESULT_OK, result);
+    }
+
+    @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_DPAD_UP
-                || keyCode == KeyEvent.KEYCODE_MENU
+        if (keyCode == KeyEvent.KEYCODE_MENU
                 || keyCode == KeyEvent.KEYCODE_INFO) {
             int q = Quality.cycle(this);
             if (trackSelector != null) Quality.apply(trackSelector, q);
@@ -329,6 +448,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        returnLastChannelIndex();
         handler.removeCallbacksAndMessages(null);   // cancel pending retry/finish
         if (player != null) {
             player.release();

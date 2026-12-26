@@ -22,6 +22,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.ArrayList;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,7 +46,7 @@ public final class PlaylistUpdater {
     private static final String PREF_ETAG = "etag";
     private static final String PREF_LAST_MODIFIED = "last_modified";
     private static final String PREF_CHANNEL_COUNT = "channel_count";
-    private static final String PREF_MODE = "mode";  // "android44" hoặc "http-only"
+    private static final String PREF_MODE = "mode";  // "android44", "http-only" hoặc "all"
     private static final String PREF_LAST_FAIL_MS = "last_fail_ms";
     private static final String PREF_LAST_ERROR = "last_error";  // Thông báo lỗi gần nhất
     private static final String PREF_LAST_ERROR_TIME = "last_error_time";  // Timestamp lỗi
@@ -53,9 +54,11 @@ public final class PlaylistUpdater {
     // URL nguồn playlist
     private static final String URL_ANDROID44 = "https://raw.githubusercontent.com/nguyennhungpotatoes/myly-iptv/main/android44.m3u";
     private static final String URL_HTTP_ONLY = "https://raw.githubusercontent.com/nguyennhungpotatoes/myly-iptv/main/http-only.m3u";
+    private static final String URL_ALL = "https://raw.githubusercontent.com/nguyennhungpotatoes/myly-iptv/main/all.m3u";
     // CDN dự phòng (jsdelivr)
     private static final String CDN_ANDROID44 = "https://cdn.jsdelivr.net/gh/nguyennhungpotatoes/myly-iptv@main/android44.m3u";
     private static final String CDN_HTTP_ONLY = "https://cdn.jsdelivr.net/gh/nguyennhungpotatoes/myly-iptv@main/http-only.m3u";
+    private static final String CDN_ALL = "https://cdn.jsdelivr.net/gh/nguyennhungpotatoes/myly-iptv@main/all.m3u";
     // Mirror HTTP thuần (mặc định rỗng, bật sau khi tôi deploy hosting)
     private static final String HTTP_MIRROR_URL = "";  // Ví dụ: "http://cannhatheky.vn/iptv/android44.php"
 
@@ -144,31 +147,45 @@ public final class PlaylistUpdater {
      * Bắt đầu cập nhật trong background thread
      */
     public void startUpdate(final boolean forceUpdate) {
+        final String selectedMode = getCurrentMode();
+        startUpdate(forceUpdate, selectedMode);
+    }
+
+    private void startUpdate(final boolean forceUpdate, final String selectedMode) {
         executor.submit(new Runnable() {
             @Override
             public void run() {
-                doUpdate(forceUpdate);
+                doUpdate(forceUpdate, selectedMode);
             }
         });
     }
 
-    /**
-     * Chuyển đổi chế độ nguồn (android44 ↔ http-only) và tải lại
-     */
+    /** Lưu mode đã chọn và tải playlist mới. */
+    public void setMode(String mode) {
+        String normalized = "http-only".equals(mode) || "all".equals(mode) ? mode : "android44";
+        if (!normalized.equals(getCurrentMode())) {
+            prefs.edit().putString(PREF_MODE, normalized)
+                    .remove(PREF_ETAG).remove(PREF_LAST_MODIFIED).apply();
+        }
+        startUpdate(true, normalized);
+    }
+
+    /** Chuyển đổi tuần tự ba chế độ nguồn. */
     public void switchMode() {
-        String current = prefs.getString(PREF_MODE, "android44");
-        String newMode = current.equals("android44") ? "http-only" : "android44";
-        // Xóa ETag/Last-Modified cũ khi chuyển chế độ để không gửi nhầm header của chế độ cũ
-        prefs.edit()
-                .putString(PREF_MODE, newMode)
-                .remove(PREF_ETAG)
-                .remove(PREF_LAST_MODIFIED)
-                .apply();
-        startUpdate(true);
+        String current = getCurrentMode();
+        String next = "android44".equals(current) ? "http-only"
+                : "http-only".equals(current) ? "all" : "android44";
+        setMode(next);
     }
 
     public String getCurrentMode() {
         return prefs.getString(PREF_MODE, "android44");
+    }
+
+    public String getModeLabel() {
+        String mode = getCurrentMode();
+        return "http-only".equals(mode) ? "Chỉ HTTP"
+                : "all".equals(mode) ? "All (TV đời mới)" : "Tự động";
     }
 
     /**
@@ -239,7 +256,7 @@ public final class PlaylistUpdater {
         }
     }
 
-    private void doUpdate(boolean forceUpdate) {
+    private void doUpdate(boolean forceUpdate, String mode) {
         if (!forceUpdate && !shouldUpdate()) {
             Log.d(TAG, "Update not needed yet");
             return;
@@ -249,9 +266,11 @@ public final class PlaylistUpdater {
             listener.onUpdateStart();
         }
 
-        String mode = prefs.getString(PREF_MODE, "android44");
-        String primaryUrl = mode.equals("http-only") ? URL_HTTP_ONLY : URL_ANDROID44;
-        String cdnUrl = mode.equals("http-only") ? CDN_HTTP_ONLY : CDN_ANDROID44;
+        // Snapshot mode is captured when the job is queued so a later menu selection cannot redirect it.
+        String primaryUrl = "http-only".equals(mode) ? URL_HTTP_ONLY
+                : "all".equals(mode) ? URL_ALL : URL_ANDROID44;
+        String cdnUrl = "http-only".equals(mode) ? CDN_HTTP_ONLY
+                : "all".equals(mode) ? CDN_ALL : CDN_ANDROID44;
 
         // Thử URL chính
         DownloadResponse response = downloadPlaylist(primaryUrl, forceUpdate);
@@ -294,12 +313,11 @@ public final class PlaylistUpdater {
         }
 
         if (response.result == DownloadResult.UPDATED) {
-            // Validate và lưu
-            if (validateAndSave(response.content)) {
-                // Cập nhật metadata
+            if (validateAndSave(response.content, mode)) {
                 Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
                 String dayStr = new SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.getTime());
-                int count = countChannels(response.content);
+                int count = countChannels("http-only".equals(mode)
+                        ? filterHttpOnly(response.content) : response.content);
 
                 prefs.edit()
                         .putLong(PREF_LAST_UPDATE_MS, System.currentTimeMillis())
@@ -496,12 +514,38 @@ public final class PlaylistUpdater {
         return true;
     }
 
-    /**
-     * Validate và lưu playlist
-     */
-    private boolean validateAndSave(String content) {
-        if (!validateM3U(content)) {
-            return false;
+    private String filterHttpOnly(String content) {
+        StringBuilder filtered = new StringBuilder("#EXTM3U\n");
+        String[] lines = content.split("\\r?\\n");
+        StringBuilder entry = new StringBuilder();
+        boolean hasExtInf = false;
+        boolean hasHttpUrl = false;
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.length() == 0 || line.startsWith("#EXTM3U")) continue;
+            if (line.startsWith("#EXTINF:")) {
+                if (hasExtInf && hasHttpUrl) filtered.append(entry);
+                entry.setLength(0);
+                entry.append(line).append('\n');
+                hasExtInf = true;
+                hasHttpUrl = false;
+            } else if (hasExtInf && line.startsWith("#")) {
+                entry.append(line).append('\n');
+            } else if (hasExtInf && !line.startsWith("#")) {
+                hasHttpUrl = line.startsWith("http://");
+                entry.append(line).append('\n');
+            }
+        }
+        if (hasExtInf && hasHttpUrl) filtered.append(entry);
+        return filtered.toString();
+    }
+
+    /** Validate và lưu playlist, áp dụng bộ lọc mode nếu cần. */
+    private boolean validateAndSave(String content, String mode) {
+        if (!validateM3U(content)) return false;
+        if ("http-only".equals(mode)) {
+            content = filterHttpOnly(content);
+            if (!validateM3U(content)) return false;
         }
 
         // Atomic write: ghi vào file tạm, flush, rename

@@ -42,6 +42,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
 
+    private static final int REQUEST_PLAYER = 2001;
+    public static final String EXTRA_RETURN_INDEX = "return_index";
+
     private final List<Channel> all = new ArrayList<>();
     private final List<Channel> shown = new ArrayList<>();
     private final List<String> categories = new ArrayList<>();
@@ -56,6 +59,8 @@ public class MainActivity extends Activity {
     private Handler uiHandler;
     private TextView clockView;
     private TextView countdownView;
+    private HorizontalScrollView categoryScroll;
+    private ListView channelList;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -171,18 +176,22 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         countdownView = new TextView(this);
-        countdownView.setTextColor(0xFFE7D9A5);
+        countdownView.setTextColor(0xFFF2E4B8);
         countdownView.setTextSize(14);
         countdownView.setGravity(Gravity.CENTER);
         countdownView.setSingleLine(true);
         countdownView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        countdownView.setPadding(dip(10), dip(4), dip(10), dip(4));
+        countdownView.setPadding(dip(14), dip(10), dip(14), dip(10));
+        countdownView.setBackgroundDrawable(createCountdownCardBackground());
         countdownView.setText(formatCountdown(Calendar.getInstance()));
-        rootV.addView(countdownView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams countdownLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        countdownLp.setMargins(dip(12), dip(8), dip(12), dip(8));
+        rootV.addView(countdownView, countdownLp);
 
-        // --- Tab bar ---
+        // --- Tab bar (display-only; D-pad switches groups from the channel list) ---
         HorizontalScrollView hs = new HorizontalScrollView(this);
+        categoryScroll = hs;
         hs.setHorizontalScrollBarEnabled(false);
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -194,6 +203,16 @@ public class MainActivity extends Activity {
 
         // --- Channel list ---
         final ListView list = new ListView(this);
+        channelList = list;
+        list.setFocusable(true);
+        list.setOnKeyListener(new View.OnKeyListener() {
+            @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                moveCategory(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                return true;
+            }
+        });
         list.setBackgroundColor(0xFF0E0E0E);
         list.setCacheColorHint(0xFF0E0E0E);
         list.setDivider(new android.graphics.drawable.ColorDrawable(0xFF1C1C1C));
@@ -206,6 +225,7 @@ public class MainActivity extends Activity {
                 tv.setTextColor(Color.WHITE);
                 tv.setTextSize(20);
                 tv.setPadding(48, 26, 48, 26);
+                tv.setFocusable(false);
                 return tv;
             }
         };
@@ -214,10 +234,11 @@ public class MainActivity extends Activity {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
                 Channel c = shown.get(pos);
+                ChannelSession.open(shown, pos);
                 Intent i = new Intent(MainActivity.this, PlayerActivity.class);
                 i.putExtra(PlayerActivity.EXTRA_URL, c.url);
                 i.putExtra(PlayerActivity.EXTRA_NAME, c.name);
-                startActivity(i);
+                startActivityForResult(i, REQUEST_PLAYER);
             }
         });
         rootV.addView(list, new LinearLayout.LayoutParams(
@@ -233,6 +254,37 @@ public class MainActivity extends Activity {
             }
         });
         uiHandler.post(clockTick);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PLAYER || channelList == null) return;
+
+        int index = resultCode == RESULT_OK && data != null
+                ? data.getIntExtra(EXTRA_RETURN_INDEX, ChannelSession.index) : ChannelSession.index;
+        if (index >= 0 && index < ChannelSession.channels.size()) {
+            String lastUrl = ChannelSession.channels.get(index).url;
+            for (int i = 0; i < shown.size(); i++) {
+                if (lastUrl.equals(shown.get(i).url)) {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        if (index >= 0 && index < shown.size()) {
+            channelList.setSelection(index);
+            final int focusIndex = index;
+            channelList.post(new Runnable() {
+                @Override public void run() {
+                    if (channelList != null && focusIndex < shown.size()) {
+                        channelList.setSelection(focusIndex);
+                        channelList.requestFocus();
+                    }
+                }
+            });
+        }
+        ChannelSession.reset();
     }
 
     private String formatClock(Calendar cal) {
@@ -257,87 +309,100 @@ public class MainActivity extends Activity {
         int year = date.get(Calendar.YEAR);
         int[] lunar = LunarDate.convertSolar2Lunar(day, month, year, 7);
 
-        String todayEvents = getTodayEvents(day, month, lunar);
-        if (todayEvents.length() > 0) return "Hôm nay: " + todayEvents;
+        List<String> todayEvents = buildUpcomingEvents(date, lunar, 0);
+        if (!todayEvents.isEmpty()) {
+            StringBuilder todayText = new StringBuilder("Hôm nay: ");
+            for (String event : todayEvents) {
+                if (todayText.length() > 7) todayText.append(" • ");
+                todayText.append(event);
+            }
+            return todayText.toString();
+        }
 
-        int untilLunarMark = daysUntilLunarMark(date, lunar);
-        int untilSolarEvent = daysUntilSolarEvent(date);
-        int untilTet = daysUntilTet(date, lunar);
-
-        return "Mùng 1/Rằm: " + untilLunarMark + " ngày"
-                + " • Lễ: " + untilSolarEvent + " ngày đến " + solarEventName(date, untilSolarEvent)
-                + " • Tết ÂL: " + untilTet + " ngày";
-    }
-
-    private String getTodayEvents(int solarDay, int solarMonth, int[] lunar) {
-        List<String> events = new ArrayList<>();
-        if (lunar[0] == 1) events.add("Mùng 1 ÂL");
-        else if (lunar[0] == 15) events.add("Rằm");
-        if (solarDay == 1 && solarMonth == 1) events.add("Tết Dương lịch");
-        if (solarDay == 30 && solarMonth == 4) events.add("30/4");
-        if (solarDay == 2 && solarMonth == 9) events.add("2/9");
-        if (lunar[0] == 1 && lunar[1] == 1) events.add("Tết Nguyên đán");
-        if (events.isEmpty()) return "";
+        List<String> upcoming = buildUpcomingEvents(date, lunar, 3);
+        if (upcoming.isEmpty()) return "";
         StringBuilder text = new StringBuilder();
-        for (String event : events) {
-            if (text.length() > 0) text.append(" • ");
-            text.append(event);
+        for (String item : upcoming) {
+            if (text.length() > 0) text.append("  •  ");
+            text.append(item);
         }
         return text.toString();
     }
 
-    private int daysUntilLunarMark(Calendar date, int[] lunar) {
-        int best = Integer.MAX_VALUE;
-        int remaining = lunar[0] <= 15 ? 15 - lunar[0] : 0;
-        if (remaining > 0) best = remaining;
-        for (int offset = 1; offset <= 31; offset++) {
-            Calendar candidate = (Calendar) date.clone();
-            candidate.add(Calendar.DAY_OF_YEAR, offset);
-            int[] next = LunarDate.convertSolar2Lunar(candidate.get(Calendar.DAY_OF_MONTH),
-                    candidate.get(Calendar.MONTH) + 1, candidate.get(Calendar.YEAR), 7);
-            if (next[0] == 1 || next[0] == 15) {
-                best = Math.min(best, offset);
-                break;
-            }
-        }
-        return best == Integer.MAX_VALUE ? 1 : best;
-    }
+    /** Gom các mốc sắp đến trong phạm vi số ngày tối đa, sắp tăng dần theo số ngày còn lại. */
+    private List<String> buildUpcomingEvents(Calendar date, int[] lunar, int limit) {
+        List<int[]> found = new ArrayList<>();  // {offset, typeIndex}
+        // typeIndex: 0 Mùng 1, 1 Rằm, 2 Tết Dương lịch, 3 Giỗ Tổ (10/3 ÂL),
+        // 4 30/4, 5 1/5, 6 Quốc khánh (2/9), 7 Ông Công Ông Táo (23/12 ÂL),
+        // 8 Tết Nguyên đán (1/1 ÂL), 9 Tết Trung thu (15/8 ÂL)
+        String[] names = {
+                "Mùng 1", "Rằm", "Tết Dương lịch", "Giỗ Tổ Hùng Vương",
+                "Giải phóng miền Nam", "Quốc tế Lao động", "Quốc khánh",
+                "Ông Công Ông Táo", "Tết Nguyên đán", "Tết Trung thu"
+        };
 
-    private int daysUntilTet(Calendar date, int[] lunar) {
-        if (lunar[0] == 1 && lunar[1] == 1) return 0;
-        for (int offset = 1; offset <= 370; offset++) {
-            Calendar candidate = (Calendar) date.clone();
-            candidate.add(Calendar.DAY_OF_YEAR, offset);
-            int[] next = LunarDate.convertSolar2Lunar(candidate.get(Calendar.DAY_OF_MONTH),
-                    candidate.get(Calendar.MONTH) + 1, candidate.get(Calendar.YEAR), 7);
-            if (next[0] == 1 && next[1] == 1) return offset;
-        }
-        return 365;
-    }
-
-    private int daysUntilSolarEvent(Calendar date) {
-        int best = Integer.MAX_VALUE;
-        for (int offset = 1; offset <= 370; offset++) {
+        for (int offset = 0; offset <= 400; offset++) {
             Calendar candidate = (Calendar) date.clone();
             candidate.add(Calendar.DAY_OF_YEAR, offset);
             int d = candidate.get(Calendar.DAY_OF_MONTH);
             int m = candidate.get(Calendar.MONTH) + 1;
-            if ((d == 1 && m == 1) || (d == 30 && m == 4) || (d == 2 && m == 9)) {
-                best = offset;
-                break;
+            int[] next = LunarDate.convertSolar2Lunar(d, m,
+                    candidate.get(Calendar.YEAR), 7);
+            if (next[0] == 1) addEvent(found, offset, 0);
+            if (next[0] == 15) addEvent(found, offset, 1);
+            if (d == 1 && m == 1) addEvent(found, offset, 2);
+            if (next[0] == 10 && next[1] == 3 && next[3] == 0) addEvent(found, offset, 3);
+            if (d == 30 && m == 4) addEvent(found, offset, 4);
+            if (d == 1 && m == 5) addEvent(found, offset, 5);
+            if (d == 2 && m == 9) addEvent(found, offset, 6);
+            if (next[0] == 23 && next[1] == 12 && next[3] == 0) addEvent(found, offset, 7);
+            if (next[0] == 1 && next[1] == 1) addEvent(found, offset, 8);
+            if (next[0] == 15 && next[1] == 8 && next[3] == 0) addEvent(found, offset, 9);
+            if (limit == 0) break;
+            if (found.size() >= limit + 2) break;  // đủ mốc dự phòng để sắp thứ tự
+        }
+
+        Collections.sort(found, new java.util.Comparator<int[]>() {
+            @Override public int compare(int[] a, int[] b) {
+                if (a[0] != b[0]) return Integer.compare(a[0], b[0]);
+                return Integer.compare(a[1], b[1]);
+            }
+        });
+
+        final List<String> labels = new ArrayList<>();
+        for (int i = 0; i < found.size(); i++) {
+            int[] event = found.get(i);
+            if (limit > 0 && labels.size() >= limit) break;
+            if (event[0] == 0) {
+                labels.add(names[event[1]]);
+            } else {
+                String eventName = names[event[1]];
+                if (event[1] == 0 || event[1] == 1) {
+                    Calendar lunarDate = (Calendar) date.clone();
+                    lunarDate.add(Calendar.DAY_OF_YEAR, event[0]);
+                    int[] lunarEvent = LunarDate.convertSolar2Lunar(lunarDate.get(Calendar.DAY_OF_MONTH),
+                            lunarDate.get(Calendar.MONTH) + 1, lunarDate.get(Calendar.YEAR), 7);
+                    eventName += " tháng " + lunarEvent[1];
+                }
+                labels.add("Còn " + event[0] + " ngày nữa đến " + eventName);
             }
         }
-        return best == Integer.MAX_VALUE ? 365 : best;
+        return labels;
     }
 
-    private String solarEventName(Calendar date, int days) {
-        Calendar target = (Calendar) date.clone();
-        target.add(Calendar.DAY_OF_YEAR, days);
-        int d = target.get(Calendar.DAY_OF_MONTH);
-        int m = target.get(Calendar.MONTH) + 1;
-        if (d == 1 && m == 1) return "Tết Dương lịch";
-        if (d == 30 && m == 4) return "30/4";
-        return "2/9";
+    private void addEvent(List<int[]> found, int offset, int typeIndex) {
+        for (int[] item : found) {
+            if (item[0] == offset && item[1] == typeIndex) return;
+        }
+        found.add(new int[]{offset, typeIndex});
+    }
+
+    private android.graphics.drawable.Drawable createCountdownCardBackground() {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0xFF263447);
+        shape.setCornerRadius(dip(8));
+        shape.setStroke(dip(1), 0xFF53657A);
+        return shape;
     }
 
     private int dip(int dp) {
@@ -357,7 +422,11 @@ public class MainActivity extends Activity {
     private void showUpdateMenu() {
         final String[] options = {
             "Cập nhật kênh ngay",
-            "Chuyển: " + (playlistUpdater.getCurrentMode().equals("android44") ? "Chỉ HTTP" : "Tự động"),
+            "Nguồn playlist: " + playlistUpdater.getModeLabel(),
+            (getSharedPreferences("app_settings", MODE_PRIVATE)
+                    .getBoolean("auto_start_on_boot", false)
+                    ? "Tắt tự khởi động khi bật TV" : "Bật tự khởi động khi bật TV"),
+            "Mở Cài đặt hệ thống",
             "Thông tin cập nhật"
         };
 
@@ -371,19 +440,45 @@ public class MainActivity extends Activity {
                         playlistUpdater.startUpdate(true);
                         Toast.makeText(MainActivity.this, "Đang cập nhật…", Toast.LENGTH_SHORT).show();
                         break;
-                    case 1:  // Chuyển chế độ
-                        playlistUpdater.switchMode();
-                        String newMode = playlistUpdater.getCurrentMode();
-                        Toast.makeText(MainActivity.this,
-                            "Chuyển sang " + (newMode.equals("android44") ? "Tự động (android44)" : "Chỉ HTTP"),
-                            Toast.LENGTH_SHORT).show();
+                    case 1:
+                        showPlaylistModeDialog();
                         break;
-                    case 2:  // Thông tin
+                    case 2:
+                        android.content.SharedPreferences prefs = getSharedPreferences("app_settings", MODE_PRIVATE);
+                        boolean enabled = !prefs.getBoolean("auto_start_on_boot", false);
+                        prefs.edit().putBoolean("auto_start_on_boot", enabled).apply();
+                        Toast.makeText(MainActivity.this,
+                                enabled ? "Đã bật tự khởi động khi bật TV" : "Đã tắt tự khởi động khi bật TV",
+                                Toast.LENGTH_SHORT).show();
+                        break;
+                    case 3:
+                        startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                        break;
+                    case 4:
                         Toast.makeText(MainActivity.this, playlistUpdater.getLastUpdateInfo(), Toast.LENGTH_LONG).show();
                         break;
                 }
             }
         });
+        builder.show();
+    }
+
+    private void showPlaylistModeDialog() {
+        final String[] labels = {"Tự động (Android 4.4.4)", "Chỉ HTTP", "All (TV đời mới)"};
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this);
+        builder.setTitle("Nguồn playlist");
+        builder.setSingleChoiceItems(labels, "http-only".equals(playlistUpdater.getCurrentMode()) ? 1
+                : "all".equals(playlistUpdater.getCurrentMode()) ? 2 : 0,
+                new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                        String mode = which == 1 ? "http-only" : which == 2 ? "all" : "android44";
+                        playlistUpdater.setMode(mode);
+                        dialog.dismiss();
+                        Toast.makeText(MainActivity.this, "Đang tải: " + playlistUpdater.getModeLabel(),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+        builder.setNegativeButton("Đóng", null);
         builder.show();
     }
 
@@ -484,41 +579,62 @@ public class MainActivity extends Activity {
 
     private void buildTabs() {
         tabsRow.removeAllViews();
+        // Tab views are indicators only; D-pad navigation remains in the channel list.
         for (final String cat : categories) {
             final TextView tab = new TextView(this);
             tab.setText(cat);
             tab.setTextSize(17);
             tab.setPadding(36, 18, 36, 18);
-            tab.setFocusable(true);
-            tab.setFocusableInTouchMode(true);
+            tab.setFocusable(false);
+            tab.setFocusableInTouchMode(false);
             tab.setBackgroundDrawable(tabBackground());
             tab.setSelected(cat.equals(current));
             tab.setTextColor(cat.equals(current) ? 0xFFFFFFFF : 0xFFB0B0B0);
             tab.setTypeface(null, cat.equals(current) ? Typeface.BOLD : Typeface.NORMAL);
-            // Switch category as soon as the tab is highlighted with the D-pad.
-            tab.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                @Override public void onFocusChange(View v, boolean hasFocus) {
-                    if (hasFocus) selectCategory(cat);
-                }
-            });
-            tab.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { selectCategory(cat); }
-            });
             tabsRow.addView(tab);
         }
     }
 
-    private void selectCategory(String cat) {
-        boolean changed = !cat.equals(current);
-        current = cat;
-        for (int i = 0; i < tabsRow.getChildCount(); i++) {
-            TextView t = (TextView) tabsRow.getChildAt(i);
-            boolean sel = t.getText().toString().equals(current);
-            t.setSelected(sel);
-            t.setTextColor(sel ? 0xFFFFFFFF : 0xFFB0B0B0);
-            t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+    private void moveCategory(int delta) {
+        if (categories.isEmpty() || channelList == null) return;
+        int index = categories.indexOf(current);
+        if (index < 0) index = 0;
+        int next = (index + delta + categories.size()) % categories.size();
+        if (next == index) return;
+        selectCategory(categories.get(next));
+        if (categoryScroll != null && next < tabsRow.getChildCount()) {
+            final View activeTab = tabsRow.getChildAt(next);
+            categoryScroll.post(new Runnable() {
+                @Override public void run() {
+                    int scrollX = Math.max(0, activeTab.getLeft() - (categoryScroll.getWidth() - activeTab.getWidth()) / 2);
+                    categoryScroll.smoothScrollTo(scrollX, 0);
+                }
+            });
         }
-        if (changed) refilter();
+        channelList.setSelection(0);
+        channelList.requestFocus();
+    }
+
+    private void selectCategory(String cat) {
+        if (current.equals(cat)) {
+            for (int i = 0; i < tabsRow.getChildCount(); i++) {
+                TextView t = (TextView) tabsRow.getChildAt(i);
+                boolean sel = t.getText().toString().equals(current);
+                t.setSelected(sel);
+                t.setTextColor(sel ? 0xFFFFFFFF : 0xFFB0B0B0);
+                t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+            }
+        } else {
+            current = cat;
+            for (int i = 0; i < tabsRow.getChildCount(); i++) {
+                TextView t = (TextView) tabsRow.getChildAt(i);
+                boolean sel = t.getText().toString().equals(current);
+                t.setSelected(sel);
+                t.setTextColor(sel ? 0xFFFFFFFF : 0xFFB0B0B0);
+                t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+            }
+            refilter();
+        }
     }
 
     /** focused = bright blue, selected = dark blue, otherwise transparent. */

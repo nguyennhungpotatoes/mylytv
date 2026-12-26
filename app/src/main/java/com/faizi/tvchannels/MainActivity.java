@@ -141,33 +141,53 @@ public class MainActivity extends Activity {
 
         LinearLayout rootV = new LinearLayout(this);
         rootV.setOrientation(LinearLayout.VERTICAL);
-        rootV.setBackgroundColor(0xFF0E0E0E);
+        rootV.setBackgroundDrawable(createMainBackground());
 
-        // --- Header: logo + tên app (trái), giờ + ngày âm (phải) ---
+        // --- Header: compact single row with title, countdown pill, and clock ---
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dip(20), dip(14), dip(20), dip(14));
-        header.setBackgroundColor(0xFF161616);
+        header.setPadding(dip(20), dip(10), dip(20), dip(10));
+        header.setBackgroundColor(0xFF17121E);
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_myly_logo);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dip(34), dip(34));
-        logoLp.rightMargin = dip(12);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setPadding(0, 0, 0, 0);
+        logo.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dip(50), dip(50));
+        logoLp.rightMargin = dip(11);
         header.addView(logo, logoLp);
 
         TextView appName = new TextView(this);
         appName.setText("MyLy TV");
-        appName.setTextColor(Color.WHITE);
+        appName.setTextColor(0xFFF8FAFC);
         appName.setTextSize(22);
         appName.setTypeface(null, Typeface.BOLD);
-        header.addView(appName);
+        LinearLayout.LayoutParams appNameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appNameLp.rightMargin = dip(16);
+        header.addView(appName, appNameLp);
+
+        countdownView = new TextView(this);
+        countdownView.setTextColor(0xFFF8FAFC);
+        countdownView.setTextSize(14);
+        countdownView.setGravity(Gravity.CENTER);
+        countdownView.setSingleLine(true);
+        countdownView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        countdownView.setPadding(dip(14), dip(9), dip(14), dip(9));
+        countdownView.setBackgroundDrawable(createCountdownCardBackground());
+        countdownView.setText(formatCountdown(Calendar.getInstance()));
+        header.addView(countdownView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         clockView = new TextView(this);
-        clockView.setTextColor(0xFFB0B0B0);
+        clockView.setTextColor(0xFFF8FAFC);
         clockView.setTextSize(15);
         clockView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         clockView.setSingleLine(true);
+        clockView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        clockView.setPadding(dip(16), 0, 0, 0);
         clockView.setText(formatClock(Calendar.getInstance()));
         header.addView(clockView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -175,27 +195,13 @@ public class MainActivity extends Activity {
         rootV.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        countdownView = new TextView(this);
-        countdownView.setTextColor(0xFFF2E4B8);
-        countdownView.setTextSize(14);
-        countdownView.setGravity(Gravity.CENTER);
-        countdownView.setSingleLine(true);
-        countdownView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        countdownView.setPadding(dip(14), dip(10), dip(14), dip(10));
-        countdownView.setBackgroundDrawable(createCountdownCardBackground());
-        countdownView.setText(formatCountdown(Calendar.getInstance()));
-        LinearLayout.LayoutParams countdownLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        countdownLp.setMargins(dip(12), dip(8), dip(12), dip(8));
-        rootV.addView(countdownView, countdownLp);
-
         // --- Tab bar (display-only; D-pad switches groups from the channel list) ---
         HorizontalScrollView hs = new HorizontalScrollView(this);
         categoryScroll = hs;
         hs.setHorizontalScrollBarEnabled(false);
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabsRow.setPadding(8, 10, 8, 10);
+        tabsRow.setPadding(dip(14), dip(8), dip(14), dip(8));
         hs.addView(tabsRow);
         rootV.addView(hs, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -213,22 +219,40 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        list.setBackgroundColor(0xFF0E0E0E);
-        list.setCacheColorHint(0xFF0E0E0E);
-        list.setDivider(new android.graphics.drawable.ColorDrawable(0xFF1C1C1C));
-        list.setDividerHeight(1);
-        list.setSelector(new android.graphics.drawable.ColorDrawable(0xFF2B6FFF));
+        list.setBackgroundColor(0xFF0F0B14);
+        list.setCacheColorHint(0xFF0F0B14);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        list.setDividerHeight(dip(7));
+        list.setSelector(android.R.color.transparent);
         adapter = new ArrayAdapter<Channel>(this, android.R.layout.simple_list_item_1, shown) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView tv = (TextView) super.getView(position, convertView, parent);
-                tv.setTextColor(Color.WHITE);
+                boolean focused = list != null && list.getSelectedItemPosition() == position && list.hasFocus();
+                tv.setTextColor(0xFFF8FAFC);
                 tv.setTextSize(20);
-                tv.setPadding(48, 26, 48, 26);
+                tv.setTypeface(null, focused ? Typeface.BOLD : Typeface.NORMAL);
+                tv.setGravity(Gravity.CENTER_VERTICAL);
+                tv.setPadding(dip(24), dip(15), dip(20), dip(15));
                 tv.setFocusable(false);
+                tv.setBackgroundDrawable(createChannelCardBackground(focused));
+                CharSequence channelName = shown.get(position).name;
+                tv.setText(focused ? "●  " + channelName : channelName);
+                if (focused) {
+                    android.text.SpannableString styled = new android.text.SpannableString("●  " + channelName);
+                    styled.setSpan(new android.text.style.ForegroundColorSpan(0xFFF472B6), 0, 1,
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    tv.setText(styled);
+                }
                 return tv;
             }
         };
+        list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (adapter != null) adapter.notifyDataSetChanged();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         list.setAdapter(adapter);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
@@ -247,12 +271,8 @@ public class MainActivity extends Activity {
         setContentView(rootV);
         refilter();
         // Focus thẳng vào item đầu của danh sách; thanh nhóm không nhận focus mặc định.
-        list.post(new Runnable() {
-            @Override public void run() {
-                list.setSelection(0);
-                list.requestFocus();
-            }
-        });
+        if (list.getSelectedItemPosition() < 0) list.setSelection(0);
+        list.requestFocus();
         uiHandler.post(clockTick);
     }
 
@@ -417,9 +437,25 @@ public class MainActivity extends Activity {
 
     private android.graphics.drawable.Drawable createCountdownCardBackground() {
         android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(0xFF263447);
-        shape.setCornerRadius(dip(8));
-        shape.setStroke(dip(1), 0xFF53657A);
+        shape.setColor(0xFF231C2C);
+        shape.setCornerRadius(dip(18));
+        shape.setStroke(dip(1), 0x663F3449);
+        return shape;
+    }
+
+    private android.graphics.drawable.Drawable createMainBackground() {
+        android.graphics.drawable.GradientDrawable gradient = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF0F0B14, 0xFF17121E});
+        gradient.setGradientType(android.graphics.drawable.GradientDrawable.LINEAR_GRADIENT);
+        return gradient;
+    }
+
+    private android.graphics.drawable.Drawable createChannelCardBackground(boolean focused) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(focused ? 0xFF8A2454 : 0xFF1E1726);
+        shape.setCornerRadius(dip(11));
+        shape.setStroke(dip(focused ? 2 : 1), focused ? 0xFFF472B6 : 0x33231C2C);
         return shape;
     }
 
@@ -445,59 +481,146 @@ public class MainActivity extends Activity {
                     .getBoolean("auto_start_on_boot", false)
                     ? "Tắt tự khởi động khi bật TV" : "Bật tự khởi động khi bật TV"),
             "Mở Cài đặt hệ thống",
+            "Ứng dụng trên TV",
+            "Đặt làm Launcher mặc định",
             "Thông tin cập nhật"
         };
 
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this);
-        builder.setTitle("Cập nhật danh sách kênh");
-        builder.setItems(options, new android.content.DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(android.content.DialogInterface dialog, int which) {
-                switch (which) {
-                    case 0:  // Cập nhật ngay
-                        playlistUpdater.startUpdate(true);
-                        Toast.makeText(MainActivity.this, "Đang cập nhật…", Toast.LENGTH_SHORT).show();
-                        break;
-                    case 1:
-                        showPlaylistModeDialog();
-                        break;
-                    case 2:
-                        android.content.SharedPreferences prefs = getSharedPreferences("app_settings", MODE_PRIVATE);
-                        boolean enabled = !prefs.getBoolean("auto_start_on_boot", false);
-                        prefs.edit().putBoolean("auto_start_on_boot", enabled).apply();
-                        Toast.makeText(MainActivity.this,
-                                enabled ? "Đã bật tự khởi động khi bật TV" : "Đã tắt tự khởi động khi bật TV",
-                                Toast.LENGTH_SHORT).show();
-                        break;
-                    case 3:
-                        startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
-                        break;
-                    case 4:
-                        Toast.makeText(MainActivity.this, playlistUpdater.getLastUpdateInfo(), Toast.LENGTH_LONG).show();
-                        break;
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Cài đặt MyLy TV")
+                .setItems(options, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface ignored, int which) {
+                        switch (which) {
+                            case 0:
+                                playlistUpdater.startUpdate(true);
+                                Toast.makeText(MainActivity.this, "Đang cập nhật…", Toast.LENGTH_SHORT).show();
+                                break;
+                            case 1:
+                                showPlaylistModeDialog();
+                                break;
+                            case 2:
+                                android.content.SharedPreferences prefs = getSharedPreferences("app_settings", MODE_PRIVATE);
+                                boolean enabled = !prefs.getBoolean("auto_start_on_boot", false);
+                                prefs.edit().putBoolean("auto_start_on_boot", enabled).apply();
+                                Toast.makeText(MainActivity.this,
+                                        enabled ? "Đã bật tự khởi động khi bật TV" : "Đã tắt tự khởi động khi bật TV",
+                                        Toast.LENGTH_SHORT).show();
+                                break;
+                            case 3:
+                                startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                                break;
+                            case 4:
+                                openInstalledAppsSettings();
+                                break;
+                            case 5:
+                                openHomeLauncherChooser();
+                                break;
+                            case 6:
+                                Toast.makeText(MainActivity.this, playlistUpdater.getLastUpdateInfo(), Toast.LENGTH_LONG).show();
+                                break;
+                        }
+                    }
+                }).create();
+        dialog.show();
+        styleDialog(dialog);
+    }
+
+    private void openInstalledAppsSettings() {
+        Intent[] intents = {
+                new Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS),
+                new Intent(android.provider.Settings.ACTION_APPLICATION_SETTINGS),
+                new Intent(android.provider.Settings.ACTION_SETTINGS)
+        };
+        for (Intent intent : intents) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+                // Try the next system settings screen available on this TV.
+            }
+        }
+        Toast.makeText(this, "Không thể mở danh sách ứng dụng trên TV", Toast.LENGTH_LONG).show();
+    }
+
+    private void openHomeLauncherChooser() {
+        Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(home);
+        } catch (Exception firstError) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 21) {
+                    startActivity(new Intent("android.settings.HOME_SETTINGS"));
+                } else {
+                    startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+                }
+            } catch (Exception secondError) {
+                Toast.makeText(this, "Tidak dapat membuka pengaturan launcher", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void styleDialog(android.app.AlertDialog dialog) {
+        if (dialog == null || dialog.getWindow() == null) return;
+        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF17121E));
+        TextView title = dialog.findViewById(android.R.id.alertTitle);
+        if (title != null) {
+            title.setTextColor(0xFFF8FAFC);
+            title.setTextSize(21);
+        }
+        android.widget.ListView choices = dialog.getListView();
+        if (choices != null) {
+            choices.setBackgroundColor(0xFF17121E);
+            choices.setDivider(new android.graphics.drawable.ColorDrawable(0xFF33263A));
+            choices.setDividerHeight(dip(1));
+            choices.setSelector(createDialogSelector());
+            choices.setFocusable(true);
+            choices.setItemsCanFocus(false);
+            for (int i = 0; i < choices.getChildCount(); i++) {
+                View child = choices.getChildAt(i);
+                if (child instanceof TextView) {
+                    ((TextView) child).setTextColor(0xFFF8FAFC);
+                    child.setPadding(dip(22), dip(15), dip(22), dip(15));
                 }
             }
-        });
-        builder.show();
+        }
+    }
+
+    private android.graphics.drawable.Drawable createDialogSelector() {
+        android.graphics.drawable.StateListDrawable selector = new android.graphics.drawable.StateListDrawable();
+        selector.addState(new int[]{android.R.attr.state_focused}, channelCardDrawable(0xFF8A2454, 0xFFF472B6, 2));
+        selector.addState(new int[]{android.R.attr.state_pressed}, channelCardDrawable(0xFF8A2454, 0xFFF472B6, 2));
+        selector.addState(StateSet.WILD_CARD, new ColorDrawable(Color.TRANSPARENT));
+        return selector;
+    }
+
+    private android.graphics.drawable.Drawable channelCardDrawable(int fill, int stroke, int widthDp) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dip(10));
+        shape.setStroke(dip(widthDp), stroke);
+        return shape;
     }
 
     private void showPlaylistModeDialog() {
         final String[] labels = {"Tự động (Android 4.4.4)", "Chỉ HTTP", "All (TV đời mới)"};
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this);
-        builder.setTitle("Nguồn playlist");
-        builder.setSingleChoiceItems(labels, "http-only".equals(playlistUpdater.getCurrentMode()) ? 1
-                : "all".equals(playlistUpdater.getCurrentMode()) ? 2 : 0,
-                new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
-                        String mode = which == 1 ? "http-only" : which == 2 ? "all" : "android44";
-                        playlistUpdater.setMode(mode);
-                        dialog.dismiss();
-                        Toast.makeText(MainActivity.this, "Đang tải: " + playlistUpdater.getModeLabel(),
-                                Toast.LENGTH_SHORT).show();
-                    }
-                });
-        builder.setNegativeButton("Đóng", null);
-        builder.show();
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Nguồn playlist")
+                .setSingleChoiceItems(labels, "http-only".equals(playlistUpdater.getCurrentMode()) ? 1
+                        : "all".equals(playlistUpdater.getCurrentMode()) ? 2 : 0,
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                                String mode = which == 1 ? "http-only" : which == 2 ? "all" : "android44";
+                                playlistUpdater.setMode(mode);
+                                dialog.dismiss();
+                                Toast.makeText(MainActivity.this, "Đang tải: " + playlistUpdater.getModeLabel(),
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        }).setNegativeButton("Đóng", null).create();
+        dialog.show();
+        styleDialog(dialog);
     }
 
     @Override
@@ -602,12 +725,12 @@ public class MainActivity extends Activity {
             final TextView tab = new TextView(this);
             tab.setText(cat);
             tab.setTextSize(17);
-            tab.setPadding(36, 18, 36, 18);
+            tab.setPadding(dip(18), dip(10), dip(18), dip(10));
             tab.setFocusable(false);
             tab.setFocusableInTouchMode(false);
             tab.setBackgroundDrawable(tabBackground());
             tab.setSelected(cat.equals(current));
-            tab.setTextColor(cat.equals(current) ? 0xFFFFFFFF : 0xFFB0B0B0);
+            tab.setTextColor(cat.equals(current) ? 0xFFF8FAFC : 0xFFCBD5E1);
             tab.setTypeface(null, cat.equals(current) ? Typeface.BOLD : Typeface.NORMAL);
             tabsRow.addView(tab);
         }
@@ -639,7 +762,7 @@ public class MainActivity extends Activity {
                 TextView t = (TextView) tabsRow.getChildAt(i);
                 boolean sel = t.getText().toString().equals(current);
                 t.setSelected(sel);
-                t.setTextColor(sel ? 0xFFFFFFFF : 0xFFB0B0B0);
+                t.setTextColor(sel ? 0xFFF8FAFC : 0xFFCBD5E1);
                 t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
             }
         } else {
@@ -648,20 +771,28 @@ public class MainActivity extends Activity {
                 TextView t = (TextView) tabsRow.getChildAt(i);
                 boolean sel = t.getText().toString().equals(current);
                 t.setSelected(sel);
-                t.setTextColor(sel ? 0xFFFFFFFF : 0xFFB0B0B0);
+                t.setTextColor(sel ? 0xFFF8FAFC : 0xFFCBD5E1);
                 t.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
             }
             refilter();
         }
     }
 
-    /** focused = bright blue, selected = dark blue, otherwise transparent. */
+    /** selected = solid rose; tabs remain display-only and never take D-pad focus. */
     private StateListDrawable tabBackground() {
         StateListDrawable d = new StateListDrawable();
-        d.addState(new int[]{android.R.attr.state_focused}, new ColorDrawable(0xFF2B6FFF));
-        d.addState(new int[]{android.R.attr.state_selected}, new ColorDrawable(0xFF14346A));
-        d.addState(StateSet.WILD_CARD, new ColorDrawable(0x00000000));
+        d.addState(new int[]{android.R.attr.state_selected}, pillDrawable(0xFFEC4899, 0xFFEC4899));
+        d.addState(StateSet.WILD_CARD, pillDrawable(0xFF231C2C, 0xFF35283B));
         return d;
+    }
+
+    private android.graphics.drawable.Drawable pillDrawable(int fill, int stroke) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        shape.setColor(fill);
+        shape.setCornerRadius(dip(20));
+        shape.setStroke(dip(1), stroke);
+        return shape;
     }
 
     private void refilter() {

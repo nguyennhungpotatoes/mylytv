@@ -407,7 +407,8 @@ public class PlayerActivity extends Activity {
                 return true;
             }
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-                showChannelOsd();
+                returnLastChannelIndex();
+                finish();
                 return true;
             }
         }

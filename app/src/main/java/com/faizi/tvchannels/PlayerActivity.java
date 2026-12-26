@@ -52,12 +52,14 @@ public class PlayerActivity extends Activity {
     private String name;
     private SurfaceView surface;
     private TextView channelOsd;
+    private TextView networkMessage;
+    private boolean waitingForNetwork;
     private DefaultTrackSelector trackSelector;
     private int decodeFailures;
     private int sessionIndex = -1;
     private final Runnable pendingChannelSwitch = new Runnable() {
         @Override public void run() {
-            if (done || player == null || sessionIndex < 0 || sessionIndex >= ChannelSession.channels.size()) return;
+            if (done || sessionIndex < 0 || sessionIndex >= ChannelSession.channels.size()) return;
             Channel target = ChannelSession.channels.get(sessionIndex);
             url = target.url;
             name = target.name;
@@ -65,9 +67,21 @@ public class PlayerActivity extends Activity {
             everReady = false;
             retries = 0;
             decodeFailures = 0;
+            showChannelOsd();
+            if (!isNetworkConnected()) {
+                waitingForNetwork = true;
+                showNetworkMessage(true);
+                if (player != null) {
+                    player.stop();
+                }
+                startNetworkPolling();
+                return;
+            }
+            waitingForNetwork = false;
+            showNetworkMessage(false);
+            if (player == null) return;
             status.setVisibility(View.VISIBLE);
             status.setText("Loading " + name + " ...");
-            showChannelOsd();
             player.setMediaSource(createMediaSource(url), true);
             player.prepare();
             player.setPlayWhenReady(true);
@@ -131,9 +145,34 @@ public class PlayerActivity extends Activity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         osdLp.setMargins(dip(24), 0, dip(24), dip(24));
         root.addView(channelOsd, osdLp);
+
+        networkMessage = new TextView(this);
+        networkMessage.setText("Chờ đợi kết nối mạng...");
+        networkMessage.setTextColor(0xFFF8FAFC);
+        networkMessage.setTextSize(26);
+        networkMessage.setGravity(Gravity.CENTER);
+        networkMessage.setPadding(dip(28), dip(18), dip(28), dip(18));
+        android.graphics.drawable.GradientDrawable networkBackground =
+                new android.graphics.drawable.GradientDrawable();
+        networkBackground.setColor(0xFF17121E);
+        networkBackground.setCornerRadius(dip(16));
+        networkBackground.setStroke(dip(1), 0xFFF472B6);
+        networkMessage.setBackgroundDrawable(networkBackground);
+        networkMessage.setVisibility(View.GONE);
+        FrameLayout.LayoutParams networkLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        root.addView(networkMessage, networkLp);
         setContentView(root);
 
-        createPlayer();
+        if (!isNetworkConnected()) {
+            waitingForNetwork = true;
+            showNetworkMessage(true);
+            status.setVisibility(View.GONE);
+            startNetworkPolling();
+        } else {
+            createPlayer();
+        }
         showChannelOsd();
     }
 
@@ -177,9 +216,13 @@ public class PlayerActivity extends Activity {
                 if (state == Player.STATE_READY) {
                     everReady = true;
                     retries = 0;                               // recovered cleanly
+                    waitingForNetwork = false;
+                    showNetworkMessage(false);
                     status.setVisibility(View.GONE);
                     if (url != null) statusStore.setOk(url);   // confirmed playable
                 } else if (state == Player.STATE_BUFFERING) {
+                    waitingForNetwork = false;
+                    showNetworkMessage(false);
                     status.setVisibility(View.VISIBLE);
                     status.setText("Buffering ...");
                 }
@@ -251,6 +294,51 @@ public class PlayerActivity extends Activity {
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6))
                 .createMediaSource(MediaItem.fromUri(mediaUrl));
     }
+
+    private boolean isNetworkConnected() {
+        android.net.ConnectivityManager connectivity = (android.net.ConnectivityManager)
+                getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+        if (connectivity == null) return false;
+        android.net.NetworkInfo active = connectivity.getActiveNetworkInfo();
+        return active != null && active.isConnected();
+    }
+
+    private void showNetworkMessage(boolean show) {
+        if (networkMessage != null) {
+            networkMessage.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void startNetworkPolling() {
+        handler.removeCallbacks(networkPoll);
+        handler.post(networkPoll);
+    }
+
+    private final Runnable networkPoll = new Runnable() {
+        @Override public void run() {
+            if (isFinishing()) return;
+            if (isNetworkConnected()) {
+                waitingForNetwork = false;
+                showNetworkMessage(false);
+                if (player == null) {
+                    createPlayer();
+                } else {
+                    retries = 0;
+                    done = false;
+                    status.setVisibility(View.VISIBLE);
+                    status.setText("Loading " + (name != null ? name : "") + " ...");
+                    player.setMediaSource(createMediaSource(url), true);
+                    player.prepare();
+                    player.setPlayWhenReady(true);
+                }
+            } else {
+                waitingForNetwork = true;
+                showNetworkMessage(true);
+                if (player != null) player.stop();
+                handler.postDelayed(this, 1800L);
+            }
+        }
+    };
 
     private void requestChannelSwitch(int direction) {
         if (ChannelSession.channels.isEmpty()) return;

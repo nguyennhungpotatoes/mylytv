@@ -565,8 +565,9 @@ public class MainActivity extends Activity {
     private void styleDialog(android.app.AlertDialog dialog) {
         if (dialog == null || dialog.getWindow() == null) return;
         dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF17121E));
-        TextView title = dialog.findViewById(android.R.id.alertTitle);
-        if (title != null) {
+        int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+        TextView title = titleId != 0 ? (TextView) dialog.findViewById(titleId) : null;
+        if (titleId != 0 && title != null) {
             title.setTextColor(0xFFF8FAFC);
             title.setTextSize(21);
         }

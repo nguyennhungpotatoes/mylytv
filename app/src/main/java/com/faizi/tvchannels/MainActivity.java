@@ -313,7 +313,7 @@ public class MainActivity extends Activity {
         if (!todayEvents.isEmpty()) {
             StringBuilder todayText = new StringBuilder("Hôm nay: ");
             for (String event : todayEvents) {
-                if (todayText.length() > 7) todayText.append(" • ");
+                if (todayText.length() > 7) todayText.append("  •  ");
                 todayText.append(event);
             }
             return todayText.toString();
@@ -329,37 +329,43 @@ public class MainActivity extends Activity {
         return text.toString();
     }
 
-    /** Gom các mốc sắp đến trong phạm vi số ngày tối đa, sắp tăng dần theo số ngày còn lại. */
+    /** Build the next events in date order, keeping at most one ordinary lunar marker. */
     private List<String> buildUpcomingEvents(Calendar date, int[] lunar, int limit) {
         List<int[]> found = new ArrayList<>();  // {offset, typeIndex}
-        // typeIndex: 0 Mùng 1, 1 Rằm, 2 Tết Dương lịch, 3 Giỗ Tổ (10/3 ÂL),
-        // 4 30/4, 5 1/5, 6 Quốc khánh (2/9), 7 Ông Công Ông Táo (23/12 ÂL),
-        // 8 Tết Nguyên đán (1/1 ÂL), 9 Tết Trung thu (15/8 ÂL)
+        // 0 Mồng 1, 1 Rằm, 2 Tết Dương, 3 Giỗ Tổ, 4 30/4, 5 1/5,
+        // 6 Quốc khánh, 7 Ông Công Ông Táo, 8 Tết Nguyên đán, 9 Tết Trung thu.
         String[] names = {
                 "Mồng 1", "Rằm", "Tết Dương", "Giỗ Tổ Hùng Vương",
-                "30/4", "1/5", "2/9",
-                "Ông Công Ông Táo", "Tết Nguyên đán", "Tết Trung thu"
+                "30/4", "1/5", "2/9", "Ông Công Ông Táo",
+                "Tết Nguyên đán", "Tết Trung thu"
         };
 
-        for (int offset = 0; offset <= 400; offset++) {
+        for (int offset = 0; offset <= (limit == 0 ? 0 : 400); offset++) {
             Calendar candidate = (Calendar) date.clone();
             candidate.add(Calendar.DAY_OF_YEAR, offset);
             int d = candidate.get(Calendar.DAY_OF_MONTH);
             int m = candidate.get(Calendar.MONTH) + 1;
             int[] next = LunarDate.convertSolar2Lunar(d, m,
                     candidate.get(Calendar.YEAR), 7);
-            if (next[0] == 1) addEvent(found, offset, 0);
-            if (next[0] == 15) addEvent(found, offset, 1);
+
+            // These lunar dates are represented by their major holiday name only.
+            if (next[0] == 1 && next[1] == 1) {
+                addEvent(found, offset, 8);
+            } else if (next[0] == 1) {
+                addEvent(found, offset, 0);
+            }
+            if (next[0] == 15 && next[1] == 8 && next[3] == 0) {
+                addEvent(found, offset, 9);
+            } else if (next[0] == 15) {
+                addEvent(found, offset, 1);
+            }
+
             if (d == 1 && m == 1) addEvent(found, offset, 2);
             if (next[0] == 10 && next[1] == 3 && next[3] == 0) addEvent(found, offset, 3);
             if (d == 30 && m == 4) addEvent(found, offset, 4);
             if (d == 1 && m == 5) addEvent(found, offset, 5);
             if (d == 2 && m == 9) addEvent(found, offset, 6);
             if (next[0] == 23 && next[1] == 12 && next[3] == 0) addEvent(found, offset, 7);
-            if (next[0] == 1 && next[1] == 1) addEvent(found, offset, 8);
-            if (next[0] == 15 && next[1] == 8 && next[3] == 0) addEvent(found, offset, 9);
-            if (limit == 0) break;
-            if (found.size() >= limit + 2) break;  // đủ mốc dự phòng để sắp thứ tự
         }
 
         Collections.sort(found, new java.util.Comparator<int[]>() {
@@ -369,27 +375,37 @@ public class MainActivity extends Activity {
             }
         });
 
-        final List<String> labels = new ArrayList<>();
-        for (int i = 0; i < found.size(); i++) {
-            int[] event = found.get(i);
+        List<String> labels = new ArrayList<>();
+        boolean hasLunarMarker = false;
+        for (int[] event : found) {
+            boolean lunarMarker = event[1] == 0 || event[1] == 1;
+            if (lunarMarker && hasLunarMarker) continue;
             if (limit > 0 && labels.size() >= limit) break;
+
+            String eventName = names[event[1]];
+            if (lunarMarker) {
+                Calendar lunarDate = (Calendar) date.clone();
+                lunarDate.add(Calendar.DAY_OF_YEAR, event[0]);
+                int[] lunarEvent = LunarDate.convertSolar2Lunar(
+                        lunarDate.get(Calendar.DAY_OF_MONTH),
+                        lunarDate.get(Calendar.MONTH) + 1,
+                        lunarDate.get(Calendar.YEAR), 7);
+                eventName += " tháng " + lunarMonthName(lunarEvent[1]);
+                hasLunarMarker = true;
+            }
             if (event[0] == 0) {
-                String todayName = names[event[1]];
-                if (event[1] == 0 || event[1] == 1) todayName += " T" + lunar[1];
-                labels.add(todayName);
+                labels.add(eventName);
             } else {
-                String eventName = names[event[1]];
-                if (event[1] == 0 || event[1] == 1) {
-                    Calendar lunarDate = (Calendar) date.clone();
-                    lunarDate.add(Calendar.DAY_OF_YEAR, event[0]);
-                    int[] lunarEvent = LunarDate.convertSolar2Lunar(lunarDate.get(Calendar.DAY_OF_MONTH),
-                            lunarDate.get(Calendar.MONTH) + 1, lunarDate.get(Calendar.YEAR), 7);
-                    eventName += " T" + lunarEvent[1];
-                }
                 labels.add(eventName + ": " + event[0] + " ngày");
             }
         }
         return labels;
+    }
+
+    private String lunarMonthName(int month) {
+        if (month == 1) return "Giêng";
+        if (month == 12) return "Chạp";
+        return String.valueOf(month);
     }
 
     private void addEvent(List<int[]> found, int offset, int typeIndex) {

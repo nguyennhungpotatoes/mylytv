@@ -77,9 +77,8 @@ public class MainActivity extends Activity {
             @Override
             public void onUpdateStart() {
                 uiHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        // Cập nhật chạy nền lặng lẽ, không đổi title bar.
+                    @Override public void run() {
+                        Toast.makeText(MainActivity.this, "Đang tải playlist…", Toast.LENGTH_SHORT).show();
                     }
                 });
             }
@@ -354,34 +353,23 @@ public class MainActivity extends Activity {
     }
 
     private void reloadChannelsFromCache() {
-        // Reload mà không làm gián đoạn kênh đang xem
-        String currentUrl = null;
-        if (shown.size() > 0 && adapter.getCount() > 0) {
-            // Lưu URL kênh đầu tiên hoặc kênh đang chọn (nếu có)
-            currentUrl = shown.get(0).url;
-        }
-
+        String previousCategory = current;
         all.clear();
         loadChannels();
         buildCategories();
-        refilter();
         buildTabs();
-
-        // Giữ nguyên category hiện tại nếu vẫn tồn tại
-        if (!categories.contains(current)) {
-            current = "All";
-        }
-        selectCategory(current);
+        if (!categories.contains(previousCategory)) previousCategory = "All";
+        current = previousCategory;
+        selectCategory(previousCategory);
+        refilter();
     }
 
     private void buildCategories() {
         LinkedHashSet<String> set = new LinkedHashSet<>();
         for (Channel c : all) set.add(c.category);
-        List<String> sorted = new ArrayList<>(set);
-        Collections.sort(sorted);
         categories.clear();
         categories.add("All");
-        categories.addAll(sorted);
+        categories.addAll(set);
     }
 
     // ---- UI ----

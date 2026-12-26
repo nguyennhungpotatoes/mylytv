@@ -226,10 +226,16 @@ public final class PlaylistUpdater {
     private static class DownloadResponse {
         final DownloadResult result;
         final String content;
+        final String error;
 
         DownloadResponse(DownloadResult result, String content) {
+            this(result, content, null);
+        }
+
+        DownloadResponse(DownloadResult result, String content, String error) {
             this.result = result;
             this.content = content;
+            this.error = error;
         }
     }
 
@@ -267,15 +273,24 @@ public final class PlaylistUpdater {
         }
 
         if (response.result == DownloadResult.FAILED) {
-            // Thử CDN jsdelivr (skipCache = true)
-            Log.w(TAG, "Primary failed, trying CDN");
+            // Thử CDN jsdelivr, nhưng giữ lại lỗi cụ thể của cả hai nguồn.
+            String primaryError = response.error;
+            Log.w(TAG, "Primary failed (" + primaryError + "), trying CDN");
             response = downloadPlaylist(cdnUrl, true);
+            if (response.result == DownloadResult.FAILED) {
+                response = new DownloadResponse(DownloadResult.FAILED, null,
+                        "GitHub: " + primaryError + "; CDN: " + response.error);
+            }
         }
 
         if (response.result == DownloadResult.FAILED && HTTP_MIRROR_URL.length() > 0) {
-            // Thử mirror HTTP nếu CDN cũng lỗi
-            Log.w(TAG, "CDN failed, trying mirror");
+            String priorError = response.error;
+            Log.w(TAG, "Primary/CDN failed (" + priorError + "), trying mirror");
             response = downloadPlaylist(HTTP_MIRROR_URL, true);
+            if (response.result == DownloadResult.FAILED) {
+                response = new DownloadResponse(DownloadResult.FAILED, null,
+                        priorError + "; Mirror: " + response.error);
+            }
         }
 
         if (response.result == DownloadResult.UPDATED) {
@@ -303,27 +318,33 @@ public final class PlaylistUpdater {
         }
 
         // Lỗi → ghi timestamp thất bại (kích hoạt cooldown 30 phút)
+        String failure = response.error != null ? response.error : "Dữ liệu playlist không hợp lệ";
+        saveError(failure);
         prefs.edit().putLong(PREF_LAST_FAIL_MS, System.currentTimeMillis()).apply();
+        Log.e(TAG, "Playlist update failed: " + failure);
         if (listener != null) {
-            listener.onUpdateFail("Không thể kết nối hoặc dữ liệu không hợp lệ");
+            listener.onUpdateFail(failure);
         }
     }
 
     private DownloadResponse downloadPlaylist(String urlStr, boolean skipCache) {
         HttpURLConnection conn = null;
+        String requestUrl = urlStr;
         String errorMsg = null;
 
         try {
-            URL url = new URL(urlStr);
+            if (skipCache) {
+                requestUrl += (requestUrl.indexOf('?') >= 0 ? "&" : "?") + "t=" + System.currentTimeMillis();
+            }
+            URL url = new URL(requestUrl);
             conn = (HttpURLConnection) url.openConnection();
-            // TlsSetup.install() đã cài SSLSocketFactory toàn cục, không cần cấu hình thêm
-
+            // TlsSetup.install() installs TLS 1.2 for API 19 HttpsURLConnection.
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestMethod("GET");
-            // KHÔNG set "Accept-Encoding: gzip" vì không có GZIPInputStream xử lý
+            conn.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0");
+            conn.setRequestProperty("Pragma", "no-cache");
 
-            // Gửi ETag/Last-Modified nếu có (trừ khi skipCache = true)
             if (!skipCache) {
                 String etag = prefs.getString(PREF_ETAG, null);
                 String lastModified = prefs.getString(PREF_LAST_MODIFIED, null);
@@ -333,101 +354,78 @@ public final class PlaylistUpdater {
 
             int code = conn.getResponseCode();
             if (code == 304) {
-                // Not Modified → cache vẫn hợp lệ, không coi là lỗi
                 Log.d(TAG, "304 Not Modified, using cache");
                 return new DownloadResponse(DownloadResult.NOT_MODIFIED, null);
             }
             if (code != 200) {
-                errorMsg = "HTTP " + code + " từ " + urlStr.substring(urlStr.indexOf("//") + 2, Math.min(urlStr.indexOf("//") + 32, urlStr.length()));
-                Log.w(TAG, errorMsg);
+                errorMsg = "HTTP " + code + " từ " + url.getHost();
+                Log.w(TAG, errorMsg + " (" + requestUrl + ")");
                 saveError(errorMsg);
-                return new DownloadResponse(DownloadResult.FAILED, null);
+                return new DownloadResponse(DownloadResult.FAILED, null, errorMsg);
             }
 
-            // Đọc nội dung
             InputStream in = conn.getInputStream();
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line).append('\n');
+            try {
+                while ((line = reader.readLine()) != null) sb.append(line).append("\n");
+            } finally {
+                reader.close();
             }
-            reader.close();
-
             String content = sb.toString();
+            if (!validateM3U(content)) {
+                errorMsg = prefs.getString(PREF_LAST_ERROR, "M3U không hợp lệ");
+                return new DownloadResponse(DownloadResult.FAILED, null, errorMsg);
+            }
 
-            // CHỈ lưu ETag/Last-Modified khi !skipCache VÀ validate thành công
-            if (!skipCache && validateM3U(content)) {
+            if (!skipCache) {
                 String etag = conn.getHeaderField("ETag");
                 String lastModified = conn.getHeaderField("Last-Modified");
-                if (etag != null || lastModified != null) {
-                    SharedPreferences.Editor ed = prefs.edit();
-                    if (etag != null) ed.putString(PREF_ETAG, etag);
-                    if (lastModified != null) ed.putString(PREF_LAST_MODIFIED, lastModified);
-                    ed.apply();
-                }
+                SharedPreferences.Editor ed = prefs.edit();
+                if (etag != null) ed.putString(PREF_ETAG, etag);
+                if (lastModified != null) ed.putString(PREF_LAST_MODIFIED, lastModified);
+                if (etag != null || lastModified != null) ed.apply();
             }
-
             return new DownloadResponse(DownloadResult.UPDATED, content);
 
         } catch (SSLPeerUnverifiedException e) {
-            String host = urlStr.substring(urlStr.indexOf("//") + 2, urlStr.indexOf("/", 8));
-            errorMsg = "Không xác minh được " + host;
+            errorMsg = "Không xác minh được TLS peer: " + e.getMessage();
             Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
         } catch (SSLHandshakeException e) {
-            // Duyệt chuỗi nguyên nhân để tìm lỗi chứng chỉ cụ thể
-            Throwable cause = e.getCause();
+            Throwable cause = e;
             int depth = 0;
-            boolean handled = false;
-
-            while (cause != null && depth < 10) {  // Giới hạn 10 bước tránh vòng lặp vô hạn
+            while (cause != null && depth++ < 10) {
                 if (cause instanceof CertificateExpiredException) {
                     errorMsg = "Chứng chỉ đã hết hạn - kiểm tra ngày giờ trên TV";
-                    Log.e(TAG, errorMsg, e);
-                    saveError(errorMsg);
-                    handled = true;
                     break;
                 } else if (cause instanceof CertificateNotYetValidException) {
                     errorMsg = "Chứng chỉ chưa có hiệu lực - kiểm tra ngày giờ trên TV";
-                    Log.e(TAG, errorMsg, e);
-                    saveError(errorMsg);
-                    handled = true;
                     break;
                 } else if (cause instanceof CertPathValidatorException) {
-                    CertPathValidatorException cpve = (CertPathValidatorException) cause;
-                    errorMsg = "Lỗi xác thực chứng chỉ: " + cpve.getMessage();
-                    Log.e(TAG, errorMsg, e);
-                    saveError(errorMsg);
-                    handled = true;
+                    errorMsg = "Lỗi xác thực chứng chỉ: " + cause.getMessage();
                     break;
                 }
                 cause = cause.getCause();
-                depth++;
             }
-
-            if (!handled) {
-                errorMsg = "Lỗi bắt tay TLS/SSL: " + e.getMessage();
-                Log.e(TAG, errorMsg, e);
-                saveError(errorMsg);
-            }
+            if (errorMsg == null) errorMsg = "Lỗi bắt tay TLS/SSL: " + e.getMessage();
+            Log.e(TAG, errorMsg, e);
         } catch (UnknownHostException e) {
             errorMsg = "Không tìm thấy máy chủ (kiểm tra DNS/mạng)";
             Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
         } catch (SocketTimeoutException e) {
             errorMsg = "Hết thời gian chờ kết nối";
             Log.e(TAG, errorMsg, e);
-            saveError(errorMsg);
         } catch (Exception e) {
-            errorMsg = "Lỗi mạng: " + e.getClass().getSimpleName();
-            Log.e(TAG, "Download error: " + urlStr, e);
-            saveError(errorMsg);
+            errorMsg = "Lỗi mạng: " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : ": " + e.getMessage());
+            Log.e(TAG, "Download error: " + requestUrl, e);
         } finally {
             if (conn != null) conn.disconnect();
         }
 
-        return new DownloadResponse(DownloadResult.FAILED, null);
+        saveError(errorMsg);
+        return new DownloadResponse(DownloadResult.FAILED, null, errorMsg);
     }
 
     private void saveError(String error) {

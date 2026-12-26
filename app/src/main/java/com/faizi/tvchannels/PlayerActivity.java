@@ -599,7 +599,7 @@ public class PlayerActivity extends Activity {
     private void showFailoverExhaustedMessage() {
         handler.removeCallbacks(failoverRunnable);
         status.setVisibility(View.VISIBLE);
-        status.setText("Kênh tạm thời không thể xem và sẽ sớm được khắc phục tự động. "
+        status.setText("Kênh tạm thời không thể xem và sẽ sớm được khắc phục tự động.\n"
                 + "Bấm Lên/Xuống để đổi kênh hoặc OK để mở danh sách.");
     }
 
